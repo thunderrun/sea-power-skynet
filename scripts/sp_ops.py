@@ -21,6 +21,14 @@ import urllib.error
 import urllib.request
 
 DEFAULT_BASE = "http://127.0.0.1:19080"
+DISCRETE_COMPRESSIONS = (1, 2, 5, 10, 20, 50, 100)
+
+
+def snap_compression(value):
+    """Snap a requested compression down to Sea Power's valid discrete steps (1,2,5,10,20,50,100)."""
+    v = float(value)
+    valid = [c for c in DISCRETE_COMPRESSIONS if c <= v]
+    return valid[-1] if valid else 1
 
 
 def req(base, method, path, body=None, timeout=15):
@@ -203,9 +211,14 @@ def cmd_status(base, flagship_id=None, auto_ack=True):
     if dead:
         print("\nDESTROYED OWN UNITS:", [(d["id"], d.get("name"), d.get("className")) for d in dead])
 
-    # Strictly player-picture tracks only (never read enemy /units!)
+    # Strictly player-picture tracks only (never read enemy /units!); skip own 1xxx ordnance tracks
     tracks = (req(base, "GET", "/tracks").get("data") or {}).get("tracks") or []
-    foreign = [t for t in tracks if t.get("side") not in ("Player", "Friendly", "Own") and t.get("trackId") is not None]
+    foreign = [
+        t for t in tracks
+        if t.get("side") not in ("Player", "Friendly", "Own")
+        and t.get("trackId") is not None
+        and int(t["trackId"]) >= 7000
+    ]
     print("\nPLAYER TRACKS (%d foreign):" % len(foreign))
     rows = []
     for t in foreign:
@@ -248,28 +261,33 @@ def cmd_campaign(base):
 
 
 def cmd_watch(base, seconds, speed):
-    if speed is not None:
-        req(base, "POST", "/time", {"paused": False, "compression": speed})
+    snapped = snap_compression(speed) if speed is not None else None
+    if snapped is not None:
+        req(base, "POST", "/time", {"paused": False, "compression": snapped})
     ev0 = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
     seen = {(e.get("time"), e.get("text")) for e in ev0}
     deadline = time.time() + seconds
-    while time.time() < deadline:
-        acks = ack_non_choice_popups(base)
-        if acks:
-            print("[POPUP]", json.dumps(acks), flush=True)
-        ms = req(base, "GET", "/mission").get("data") or {}
-        if ms.get("missionEnded"):
-            print("[MISSION ENDED]", ms.get("missionStatus"), flush=True)
-            break
-        if ms.get("paused"):
-            req(base, "POST", "/time", {"paused": False})
-        ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
-        for e in ev:
-            key = (e.get("time"), e.get("text"))
-            if key not in seen:
-                seen.add(key)
-                print("[%s] %s" % (e.get("time", "")[11:19], e.get("text")), flush=True)
-        time.sleep(2.0)
+    try:
+        while time.time() < deadline:
+            acks = ack_non_choice_popups(base)
+            if acks:
+                print("[POPUP]", json.dumps(acks), flush=True)
+            ms = req(base, "GET", "/mission").get("data") or {}
+            if ms.get("missionEnded"):
+                print("[MISSION ENDED]", ms.get("missionStatus"), flush=True)
+                break
+            if ms.get("paused"):
+                req(base, "POST", "/time", {"paused": False})
+            ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
+            for e in ev:
+                key = (e.get("time"), e.get("text"))
+                if key not in seen:
+                    seen.add(key)
+                    print("[%s] %s" % (e.get("time", "")[11:19], e.get("text")), flush=True)
+            time.sleep(2.0)
+    finally:
+        # Never leave high compression running unattended between turns.
+        req(base, "POST", "/time", {"paused": False, "compression": 1})
 
 
 def main():

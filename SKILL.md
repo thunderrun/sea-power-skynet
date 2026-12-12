@@ -5,8 +5,9 @@ description: >-
   scripts for commanding Sea Power missions continuously via the dsh-seapower-mcp HTTP
   bridge (http://127.0.0.1:19080). Use whenever asked to play, command, automate, or
   assist with a Sea Power mission or campaign through the bridge, especially carrier
-  air defense, standoff reconnaissance, coordinated hi-lo-hi bombing strikes, and
-  real-time speed/event management.
+  air defense, standoff reconnaissance, coordinated hi-lo-hi bombing strikes, helicopter
+  standoff ASW (active sonobuoys + dipping sonar), submarine stealth, and real-time
+  speed/event management.
 ---
 
 # Sea Power Tactical Play Commander
@@ -22,9 +23,11 @@ Play *Sea Power* missions continuously through the local HTTP bridge (`http://12
    - **Surface & Subsurface Contacts — CLASSIFY FIRST**: Always visually identify (`POST /units/{id}/identify`) or sonar-classify unidentified surface ships and underwater contacts before attacking so neutral freighters/trawlers and whales (`bio_fin_whale`) are never fired on.
    - **Land Targets Around Known Enemy Bases**: Do not risk aircraft doing low-altitude visual ID passes over AAA batteries — bomb known military emplacements around an enemy base directly using appropriate ordnance (`SEAD` cluster bombs / `StrikeLowAlt` retarded bombs).
 2. **Continuous Unpaused Play, Speed Control & Terminal Defense Safety**:
-   - Respect the user's requested speed ceiling (`POST /time {"compression": N, "paused": false}`).
-   - Always drop to `x1` during active dogfights, SAM envelopes, missile defense, and final strike ingress/release.
+   - Respect the user's requested speed ceiling using **only exact discrete Sea Power steps** (`1, 2, 5, 10, 20, 50, 100`) — non-standard numbers like `15` are ignored and stay at `x1`.
+   - Wrap every automated monitor script in `try: ... finally:` that drops compression back to `x1` on exit so high speed never runs unattended between turns.
+   - Always drop to `x1` during active dogfights, SAM envelopes, missile/torpedo defense, and final strike ingress/release.
    - **NEVER call `ceasefire` on SAM ships while hostile missiles are inbound**: Calling `ceasefire` before re-issuing `engage` interrupts active terminal point defense (Sea Wolf/Sea Dart). Leave SAM ships `Weapons Free` and use `engage` with `"append": true`.
+   - **Watch Exact Quantity Field Names**: `engage` uses `"salvo"`, `attack`/`fire` use `"shots"`, `sonobuoy` uses `"count"`, and `launch` uses `"launch_count"` — mixing `"shots"` into `engage` fails with HTTP 400 and costs lethal SAM firing time!
    - **Verify Damage Honestly**: Never assume a vanished missile track was intercepted — check `GET /mission/events` (deduplicated by `(time, text)` or `seq`, **never** `index > last`) AND own-ship `damagePercent`, `fireCount`, `floodingPercent`, `isSinking`, `immobile`, and `orderText` (`"Drifting"`).
    - Auto-acknowledge informational popups (`POST /mission/popups/ack {"action": "auto"}`); stop and inspect modals with player choices (`hasSecondaryAction: true`) or end-of-mission debriefs.
 3. **Verify Every Order & Objective Ordering**:
@@ -90,6 +93,13 @@ Use [sp_strike_wave.py](./scripts/sp_strike_wave.py) to run a single saturated s
      python skills/seapower-tactical-play/scripts/sp_strike_wave.py rtb-clear --units 4985,5042,5079 --alt 38000 --speed 459
      ```
 
+### Phase 3B — Standoff Helicopter ASW & Solo-Ship Littoral Transit (Optional SSK Hunting)
+When a destroyer/frigate must transit a submarine-threatened chokepoint:
+1. **Pick the Right ASW Aviation Platform**: Prefer a ship with an **active-sonobuoy + dipping-sonar helicopter** (e.g., *HMS Glamorgan* + **Wessex HAS.3**) over a ship with blind Lynx HAS.2 helicopters when hunting quiet diesel-electric submarines (`Type 209`) that outrange hull sonar with wire-guided torpedoes.
+2. **Hold the Ship Outside Torpedo Range**: Keep the surface ship `15–20+ nm` clear of suspected SSK narrows at low quiet speed (`2–6 kts`) while the helicopter hunts; use `POST /units/{ship}/attack` (not `engage`) for Exocet/gun strikes on enemy shipping so the ship stays strictly on mine-clear waypoints.
+3. **Unmask Aft SAM Launchers Early**: For aft-mounted SAM ships (e.g., County-class `GWS-1` Sea Slug, `6–18 nm`), pre-turn broadside (`~90°` off the threat axis) at `22–25 kts` before inbound aircraft reach `18 nm` and engage immediately with `salvo: 2, allow_unknown: true`.
+4. **Sonobuoy + Dipping Sonar Kill Loop**: Route the helicopter clear of coastal 35 mm AAA, drop active `usn_ssq-47` buoys with `"strategy": "direct"` across the narrows, and call `POST /units/{helo}/dip_sonar {"lat": ..., "lon": ..., "clear_existing": true}`. Engage **live `fresh: true`** submarine fixes from **`0.8–2.0 nm`** at `~200 ft` (`salvo: 2`, `allow_unknown: true`) to avoid `Target too close` circling. If the first drop misses, lay fresh active buoys over the classified contact and cycle the helicopter back to rearm (~15–20 min deck servicing).
+
 ### Phase 4 — Recovery & Objective Completion
 - Recover airborne aircraft safely before steaming far away.
 - Verify exact coordinates and radius of any withdrawal/exit zone so the flagship sails straight into the zone center (`waypointClear` + `move` + `telegraph: 5`).
@@ -97,8 +107,8 @@ Use [sp_strike_wave.py](./scripts/sp_strike_wave.py) to run a single saturated s
 
 ## References & Helpers
 
-- **Bridge API Contract & Gotchas**: [references/bridge-api-notes.md](./references/bridge-api-notes.md) — exact payload schemas, waypoint/speed/altitude quirks, carrier launch/recovery behavior, and PowerShell invocation rules.
-- **Naval Aviation & Fleet Tactics Playbook**: [references/tactics-playbook.md](./references/tactics-playbook.md) — battle-tested lessons from Falklands UK03 (*Carriers at War*, 65/65 Victory) and UK04 (*Raid on Goose Green*, 100% all-objectives Victory).
+- **Bridge API Contract & Gotchas**: [references/bridge-api-notes.md](./references/bridge-api-notes.md) — exact payload schemas, waypoint/speed/altitude quirks, carrier/helicopter flight deck & ASW behavior, and PowerShell invocation rules.
+- **Naval Aviation & Fleet Tactics Playbook**: [references/tactics-playbook.md](./references/tactics-playbook.md) — battle-tested lessons from Falklands UK03 (*Carriers at War*, 65/65), UK04 (*Raid on Goose Green*, 100%), UK04A (*The Deseado Trap*, 100/100), and UK05 (*Falkland Sound*, 120/120 at 0% damage).
 - **Executable Scripts**:
   - [scripts/sp_ops.py](./scripts/sp_ops.py) — zero-cheat `status`, auto-discovered carrier `decks`, popup `ack`, and lightweight `watch`.
   - [scripts/sp_tactical_watch.py](./scripts/sp_tactical_watch.py) — event-driven tactical watchdog with speed control, auto-drop to `x1` on threats, and optional auto-CAP setup.

@@ -29,7 +29,7 @@ import os
 import tempfile
 import time
 
-from sp_ops import DEFAULT_BASE, ack_non_choice_popups, cmd_status, dist_brg_nm, pick_flagship, req
+from sp_ops import DEFAULT_BASE, ack_non_choice_popups, cmd_status, dist_brg_nm, pick_flagship, req, snap_compression
 
 URGENT_KEYWORDS = (
     "vampire", "missile", "torpedo", "racket", "under fire", "we've been",
@@ -106,7 +106,7 @@ def _engage_fast_closer(base, tid, lat, lon, mine_ships, mine_air, sam_range_nm)
 
 def watch(args):
     base = args.base
-    target_speed = max(1, min(args.max_speed, args.speed))
+    target_speed = snap_compression(max(1, min(args.max_speed, args.speed)))
     ignore_tids = {int(x.strip()) for x in args.ignore_tracks.split(",") if x.strip()}
     state = load_state(args.state_file)
 
@@ -148,192 +148,212 @@ def watch(args):
             }
 
     deadline = time.time() + args.seconds
-    while time.time() < deadline:
-        triggers = []
+    try:
+        while time.time() < deadline:
+            triggers = []
 
-        # 1. Popups & Mission state
-        pop = req(base, "GET", "/mission/popups").get("data") or {}
-        if pop.get("modalCount", 0) > 0 or pop.get("messagePaused"):
-            modals = pop.get("modals") or []
-            if any(m.get("hasSecondaryAction") for m in modals):
-                triggers.append("POPUP_CHOICE: %r" % ([m.get("lines") for m in modals],))
-            else:
-                acks = ack_non_choice_popups(base)
-                if acks:
-                    print("[AUTO-ACK] %r" % (acks,), flush=True)
-
-        ms = req(base, "GET", "/mission").get("data") or {}
-        t_now = float(ms.get("elapsedSeconds") or 0.0)
-        if ms.get("missionEnded"):
-            triggers.append("MISSION_ENDED: %s" % ms.get("missionStatus"))
-        elif ms.get("inMission") and not triggers:
-            if ms.get("paused") or abs((ms.get("timeCompression") or 0) - float(target_speed)) > 0.05:
-                req(base, "POST", "/time", {"paused": False, "compression": target_speed})
-
-        for ob in ms.get("objectives") or []:
-            oid = ob.get("id")
-            cur = [bool(ob.get("isCompleted")), bool(ob.get("isFailed"))]
-            prev = obj_status.get(oid)
-            if prev is not None and prev != cur:
-                triggers.append("OBJECTIVE_CHANGED: %s -> %s" % (oid, cur))
-            obj_status[oid] = cur
-
-        # 2. Own units: detect losses, hull damage/fires/flooding/sinking/drifting, and new CAP
-        us = (req(base, "GET", "/units").get("data") or {}).get("units") or []
-        mine = [u for u in us if u.get("mine")]
-        mine_ships = [u for u in mine if (u.get("surface") or u.get("sub")) and not u.get("destroyed") and "Raft" not in (u.get("className") or "")]
-        mine_air = [u for u in mine if u.get("air") and not u.get("destroyed")]
-        ref = pick_flagship(mine, args.flagship)
-        rlat = ref.get("lat") if ref else 0.0
-        rlon = ref.get("lon") if ref else 0.0
-
-        for u in mine:
-            uid = u["id"]
-            ukey = str(uid)
-            if u.get("destroyed") and uid not in known_dead:
-                known_dead.add(uid)
-                triggers.append("OWN_LOSS: %d %s (%s)" % (uid, u.get("name"), u.get("className")))
-                continue
-
-            # Track real hull damage / fire / flooding / sinking / immobile changes
-            cur_h = {
-                "dmg": float(u.get("damagePercent") or 0.0),
-                "fires": int(u.get("fireCount") or 0),
-                "flood": float(u.get("floodingPercent") or 0.0),
-                "sinking": bool(u.get("isSinking")),
-                "immobile": bool(u.get("immobile")),
-            }
-            prev_h = known_health.get(ukey)
-            if prev_h is not None and not u.get("destroyed"):
-                if (cur_h["dmg"] > prev_h["dmg"] + 0.5
-                        or cur_h["fires"] > prev_h["fires"]
-                        or cur_h["flood"] > prev_h["flood"] + 1.0
-                        or (cur_h["sinking"] and not prev_h["sinking"])
-                        or (cur_h["immobile"] and not prev_h["immobile"])):
-                    triggers.append(
-                        "OWN_DAMAGE: %d %s dmg=%.1f%% fires=%d flood=%.1f%% sinking=%s immobile=%s" % (
-                            uid, u.get("name"), cur_h["dmg"], cur_h["fires"],
-                            cur_h["flood"], cur_h["sinking"], cur_h["immobile"]))
-            known_health[ukey] = cur_h
-
-            if u.get("air") and not u.get("destroyed") and uid not in configured and (u.get("altitude") or 0) > 120:
-                configured.add(uid)
-                if args.auto_cap:
-                    req(base, "POST", "/units/%d/weapon_status" % uid, {"status": "free"})
-                    req(base, "POST", "/units/%d/radar" % uid, {"on": True})
-                    req(base, "POST", "/units/%d/altitude" % uid, {"feet": args.cap_alt})
-                if not args.no_air:
-                    triggers.append("NEW_AIRCRAFT_AIRBORNE: %d %s (%s)" % (uid, u.get("name"), u.get("className")))
-
-        # 3. Foreign player-picture tracks + fast-closer air/missile doctrine
-        tracks = (req(base, "GET", "/tracks").get("data") or {}).get("tracks") or []
-        for t in tracks:
-            if t.get("side") in ("Player", "Friendly", "Own"):
-                continue
-            tid_num = t.get("trackId")
-            if tid_num is None or tid_num in ignore_tids:
-                continue
-            tid = str(tid_num)
-            kind = t.get("knownClass") or t.get("detectionKind") or "unknown"
-            cur_info = {
-                "side": t.get("side"),
-                "identified": bool(t.get("identified")),
-                "cls": t.get("class") or t.get("observedClass"),
-                "kind": kind,
-            }
-            prev = known_tracks.get(tid)
-            if prev is None:
-                known_tracks[tid] = cur_info
-                if not args.no_tracks and kind != "land_unit" and cur_info["side"] != "Neutral":
-                    triggers.append("NEW_TRACK: T%s (%s, side=%s, id=%s)" % (
-                        tid, kind, cur_info["side"], cur_info["identified"]))
+            # 1. Popups & Mission state
+            pop = req(base, "GET", "/mission/popups").get("data") or {}
+            if pop.get("modalCount", 0) > 0 or pop.get("messagePaused"):
+                modals = pop.get("modals") or []
+                if any(m.get("hasSecondaryAction") for m in modals):
+                    triggers.append("POPUP_CHOICE: %r" % ([m.get("lines") for m in modals],))
                 else:
-                    print("[TRACK] T%s (%s, side=%s)" % (tid, kind, cur_info["side"]), flush=True)
-            else:
-                if (not prev.get("identified")) and cur_info["identified"] and cur_info["side"] != "Neutral":
-                    triggers.append("TRACK_IDENTIFIED: T%s -> %s (%s, side=%s)" % (
-                        tid, cur_info["cls"], kind, cur_info["side"]))
-                elif prev.get("side") != cur_info["side"] and cur_info["side"] == "Enemy":
-                    triggers.append("TRACK_HOSTILE: T%s -> %s" % (tid, cur_info["cls"]))
-                known_tracks[tid] = cur_info
+                    acks = ack_non_choice_popups(base)
+                    if acks:
+                        print("[AUTO-ACK] %r" % (acks,), flush=True)
 
-            lat, lon = t.get("lat"), t.get("lon")
-            d_nm, _ = dist_brg_nm(rlat, rlon, lat, lon)
-            is_air_or_missile = (
-                t.get("detectionKind") == "Air"
-                or kind in ("aircraft", "missile")
-                or "am-39" in str(cur_info["cls"]).lower()
-            )
-            if is_air_or_missile and lat is not None and lon is not None and cur_info["side"] != "Neutral":
-                ship_dists = [dist_brg_nm(lat, lon, s.get("lat"), s.get("lon"))[0] for s in mine_ships]
-                ship_dists = [x for x in ship_dists if x is not None]
-                min_ship_d = min(ship_dists) if ship_dists else (d_nm if d_nm is not None else 9999.0)
+            ms = req(base, "GET", "/mission").get("data") or {}
+            t_now = float(ms.get("elapsedSeconds") or 0.0)
+            if ms.get("missionEnded"):
+                triggers.append("MISSION_ENDED: %s" % ms.get("missionStatus"))
+            elif ms.get("inMission") and not triggers:
+                if ms.get("paused") or abs((ms.get("timeCompression") or 0) - float(target_speed)) > 0.05:
+                    req(base, "POST", "/time", {"paused": False, "compression": target_speed})
 
-                spd_kts, closing_kts = 0.0, 0.0
-                if tid in prev_track_kin:
-                    pt, pla, plo, pd = prev_track_kin[tid]
-                    dt_s = max(0.5, t_now - pt)
-                    step_nm, _ = dist_brg_nm(pla, plo, lat, lon)
-                    if step_nm is not None:
-                        spd_kts = step_nm / (dt_s / 3600.0)
-                    closing_kts = (pd - min_ship_d) / (dt_s / 3600.0)
-                prev_track_kin[tid] = (t_now, lat, lon, min_ship_d)
+            for ob in ms.get("objectives") or []:
+                oid = ob.get("id")
+                cur = [bool(ob.get("isCompleted")), bool(ob.get("isFailed"))]
+                prev = obj_status.get(oid)
+                if prev is not None and prev != cur:
+                    triggers.append("OBJECTIVE_CHANGED: %s -> %s" % (oid, cur))
+                obj_status[oid] = cur
 
-                fast_closer = (
-                    kind == "missile"
-                    or (closing_kts >= args.fast_closer_kts and min_ship_d <= args.fast_closer_nm)
-                    or (spd_kts >= 320.0 and min_ship_d <= 40.0)
+            # 2. Own units: detect losses, hull damage/fires/flooding/sinking/drifting, and new CAP/helos
+            us = (req(base, "GET", "/units").get("data") or {}).get("units") or []
+            mine = [u for u in us if u.get("mine")]
+            mine_ships = [u for u in mine if (u.get("surface") or u.get("sub")) and not u.get("destroyed") and "Raft" not in (u.get("className") or "")]
+            mine_air = [u for u in mine if u.get("air") and not u.get("destroyed")]
+            ref = pick_flagship(mine, args.flagship)
+            rlat = ref.get("lat") if ref else 0.0
+            rlon = ref.get("lon") if ref else 0.0
+
+            for u in mine:
+                uid = u["id"]
+                ukey = str(uid)
+                if u.get("destroyed") and uid not in known_dead:
+                    known_dead.add(uid)
+                    triggers.append("OWN_LOSS: %d %s (%s)" % (uid, u.get("name"), u.get("className")))
+                    continue
+
+                # Track real hull damage / fire / flooding / sinking / immobile changes
+                cur_h = {
+                    "dmg": float(u.get("damagePercent") or 0.0),
+                    "fires": int(u.get("fireCount") or 0),
+                    "flood": float(u.get("floodingPercent") or 0.0),
+                    "sinking": bool(u.get("isSinking")),
+                    "immobile": bool(u.get("immobile")),
+                }
+                prev_h = known_health.get(ukey)
+                if prev_h is not None and not u.get("destroyed"):
+                    if (cur_h["dmg"] > prev_h["dmg"] + 0.5
+                            or cur_h["fires"] > prev_h["fires"]
+                            or cur_h["flood"] > prev_h["flood"] + 1.0
+                            or (cur_h["sinking"] and not prev_h["sinking"])
+                            or (cur_h["immobile"] and not prev_h["immobile"])):
+                        triggers.append(
+                            "OWN_DAMAGE: %d %s dmg=%.1f%% fires=%d flood=%.1f%% sinking=%s immobile=%s" % (
+                                uid, u.get("name"), cur_h["dmg"], cur_h["fires"],
+                                cur_h["flood"], cur_h["sinking"], cur_h["immobile"]))
+                known_health[ukey] = cur_h
+
+                if u.get("air") and not u.get("destroyed") and uid not in configured and (u.get("hasControl") or (u.get("altitude") or 0) > 120):
+                    configured.add(uid)
+                    if args.auto_cap:
+                        req(base, "POST", "/units/%d/weapon_status" % uid, {"status": "free"})
+                        req(base, "POST", "/units/%d/radar" % uid, {"on": True})
+                        req(base, "POST", "/units/%d/altitude" % uid, {"feet": args.cap_alt})
+                    if not args.no_air:
+                        triggers.append("NEW_AIRCRAFT_AIRBORNE: %d %s (%s)" % (uid, u.get("name"), u.get("className")))
+
+            # 3. Foreign player-picture tracks + fast-closer air/missile + torpedo/close-sub doctrine
+            tracks = (req(base, "GET", "/tracks").get("data") or {}).get("tracks") or []
+            for t in tracks:
+                if t.get("side") in ("Player", "Friendly", "Own"):
+                    continue
+                tid_num = t.get("trackId")
+                if tid_num is None or int(tid_num) < 7000 or tid_num in ignore_tids:
+                    continue
+                tid = str(tid_num)
+                kind = t.get("knownClass") or t.get("detectionKind") or "unknown"
+                cur_info = {
+                    "side": t.get("side"),
+                    "identified": bool(t.get("identified")),
+                    "cls": t.get("class") or t.get("observedClass"),
+                    "kind": kind,
+                }
+                prev = known_tracks.get(tid)
+                if prev is None:
+                    known_tracks[tid] = cur_info
+                    if not args.no_tracks and kind != "land_unit" and cur_info["side"] != "Neutral":
+                        triggers.append("NEW_TRACK: T%s (%s, side=%s, id=%s)" % (
+                            tid, kind, cur_info["side"], cur_info["identified"]))
+                    else:
+                        print("[TRACK] T%s (%s, side=%s)" % (tid, kind, cur_info["side"]), flush=True)
+                else:
+                    if (not prev.get("identified")) and cur_info["identified"] and cur_info["side"] != "Neutral":
+                        triggers.append("TRACK_IDENTIFIED: T%s -> %s (%s, side=%s)" % (
+                            tid, cur_info["cls"], kind, cur_info["side"]))
+                    elif prev.get("side") != cur_info["side"] and cur_info["side"] == "Enemy":
+                        triggers.append("TRACK_HOSTILE: T%s -> %s" % (tid, cur_info["cls"]))
+                    known_tracks[tid] = cur_info
+
+                lat, lon = t.get("lat"), t.get("lon")
+                d_nm, _ = dist_brg_nm(rlat, rlon, lat, lon)
+
+                # Always wake urgently at x1 on any fresh torpedo or close submarine contact!
+                if kind == "torpedo" and t.get("fresh"):
+                    triggers.append("TORPEDO_IN_WATER: T%s d=%.1fnm pos=(%s,%s)" % (
+                        tid, d_nm if d_nm is not None else -1.0, lat, lon))
+                    continue
+                if kind == "submarine" and t.get("fresh") and lat is not None and lon is not None:
+                    ship_dists = [dist_brg_nm(lat, lon, s.get("lat"), s.get("lon"))[0] for s in mine_ships]
+                    air_dists = [dist_brg_nm(lat, lon, a.get("lat"), a.get("lon"))[0] for a in mine_air]
+                    min_sd = min([x for x in ship_dists if x is not None] or [9999.0])
+                    min_ad = min([x for x in air_dists if x is not None] or [9999.0])
+                    if (min_sd <= 15.0 or min_ad <= 8.0) and tid not in alerted_close:
+                        alerted_close.add(tid)
+                        triggers.append("CLOSE_SUB_TRACK: T%s side=%s dShip=%.1fnm dAir=%.1fnm" % (
+                            tid, cur_info["side"], min_sd, min_ad))
+
+                is_air_or_missile = (
+                    t.get("detectionKind") == "Air"
+                    or kind in ("aircraft", "helicopter", "missile")
+                    or "am-39" in str(cur_info["cls"]).lower()
                 )
-                if args.auto_shoot_fast_closers and fast_closer and tid not in engaged_fast:
-                    engaged_fast.add(tid)
+                if is_air_or_missile and lat is not None and lon is not None and cur_info["side"] != "Neutral":
+                    ship_dists = [dist_brg_nm(lat, lon, s.get("lat"), s.get("lon"))[0] for s in mine_ships]
+                    ship_dists = [x for x in ship_dists if x is not None]
+                    min_ship_d = min(ship_dists) if ship_dists else (d_nm if d_nm is not None else 9999.0)
+
+                    spd_kts, closing_kts = 0.0, 0.0
+                    if tid in prev_track_kin:
+                        pt, pla, plo, pd = prev_track_kin[tid]
+                        dt_s = max(0.5, t_now - pt)
+                        step_nm, _ = dist_brg_nm(pla, plo, lat, lon)
+                        if step_nm is not None:
+                            spd_kts = step_nm / (dt_s / 3600.0)
+                        closing_kts = (pd - min_ship_d) / (dt_s / 3600.0)
+                    prev_track_kin[tid] = (t_now, lat, lon, min_ship_d)
+
+                    fast_closer = (
+                        kind == "missile"
+                        or (closing_kts >= args.fast_closer_kts and min_ship_d <= args.fast_closer_nm)
+                        or (spd_kts >= 320.0 and min_ship_d <= 40.0)
+                    )
+                    if args.auto_shoot_fast_closers and fast_closer and tid not in engaged_fast:
+                        engaged_fast.add(tid)
+                        req(base, "POST", "/time", {"paused": False, "compression": 1})
+                        acts = _engage_fast_closer(base, tid_num, lat, lon, mine_ships, mine_air, args.sam_range_nm)
+                        triggers.append("FAST_CLOSER_ENGAGED: T%s (side=%s spd=%.0fkt close=%.0fkt d=%.1fnm) -> %s" % (
+                            tid, cur_info["side"], spd_kts, closing_kts, min_ship_d, "; ".join(acts) or "no shooters"))
+                    elif d_nm is not None and d_nm <= args.close_air_nm and tid not in alerted_close:
+                        alerted_close.add(tid)
+                        triggers.append("CLOSE_AIR_TRACK: T%s at %.1f nm from flagship!" % (tid, d_nm))
+
+            # 4. New mission events — deduplicated strictly by (time, text)
+            ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
+            for e in ev:
+                ekey = (e.get("time"), e.get("text"))
+                if ekey in seen_events:
+                    continue
+                seen_events.add(ekey)
+                txt = e.get("text") or ""
+                low = txt.lower()
+                if "faded" not in low:
+                    print("[%s] %s" % (e.get("time", "")[11:19], txt), flush=True)
+                if any(w in low for w in URGENT_KEYWORDS):
+                    triggers.append("URGENT_EVENT: %s" % txt)
+
+            state["configured_air"] = sorted(configured)
+            state["known_tracks"] = known_tracks
+            state["known_dead"] = sorted(known_dead)
+            state["known_health"] = known_health
+            state["obj_status"] = obj_status
+            state["alerted_close"] = sorted(alerted_close)
+            state["engaged_fast_closers"] = sorted(engaged_fast)
+            save_state(args.state_file, state)
+
+            if triggers:
+                urgent_prefixes = (
+                    "URGENT_EVENT", "CLOSE_AIR_TRACK", "CLOSE_SUB_TRACK", "TORPEDO_IN_WATER",
+                    "FAST_CLOSER_ENGAGED", "OWN_LOSS", "OWN_DAMAGE", "POPUP_CHOICE", "MISSION_ENDED",
+                )
+                if any(t.startswith(urgent_prefixes) for t in triggers):
                     req(base, "POST", "/time", {"paused": False, "compression": 1})
-                    acts = _engage_fast_closer(base, tid_num, lat, lon, mine_ships, mine_air, args.sam_range_nm)
-                    triggers.append("FAST_CLOSER_ENGAGED: T%s (side=%s spd=%.0fkt close=%.0fkt d=%.1fnm) -> %s" % (
-                        tid, cur_info["side"], spd_kts, closing_kts, min_ship_d, "; ".join(acts) or "no shooters"))
-                elif d_nm is not None and d_nm <= args.close_air_nm and tid not in alerted_close:
-                    alerted_close.add(tid)
-                    triggers.append("CLOSE_AIR_TRACK: T%s at %.1f nm from flagship!" % (tid, d_nm))
+                print("\n=== WATCH TRIGGER ===")
+                for t in triggers:
+                    print("  !", t)
+                cmd_status(base, flagship_id=args.flagship, auto_ack=False)
+                return
 
-        # 4. New mission events — deduplicated strictly by (time, text)
-        ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
-        for e in ev:
-            ekey = (e.get("time"), e.get("text"))
-            if ekey in seen_events:
-                continue
-            seen_events.add(ekey)
-            txt = e.get("text") or ""
-            low = txt.lower()
-            if "faded" not in low:
-                print("[%s] %s" % (e.get("time", "")[11:19], txt), flush=True)
-            if any(w in low for w in URGENT_KEYWORDS):
-                triggers.append("URGENT_EVENT: %s" % txt)
+            time.sleep(args.poll)
 
-        state["configured_air"] = sorted(configured)
-        state["known_tracks"] = known_tracks
-        state["known_dead"] = sorted(known_dead)
-        state["known_health"] = known_health
-        state["obj_status"] = obj_status
-        state["alerted_close"] = sorted(alerted_close)
-        state["engaged_fast_closers"] = sorted(engaged_fast)
-        save_state(args.state_file, state)
-
-        if triggers:
-            urgent_prefixes = (
-                "URGENT_EVENT", "CLOSE_AIR_TRACK", "FAST_CLOSER_ENGAGED",
-                "OWN_LOSS", "OWN_DAMAGE", "POPUP_CHOICE", "MISSION_ENDED",
-            )
-            if any(t.startswith(urgent_prefixes) for t in triggers):
-                req(base, "POST", "/time", {"paused": False, "compression": 1})
-            print("\n=== WATCH TRIGGER ===")
-            for t in triggers:
-                print("  !", t)
-            cmd_status(base, flagship_id=args.flagship, auto_ack=False)
-            return
-
-        time.sleep(args.poll)
-
-    print("\n=== WATCH INTERVAL COMPLETE (%ds) ===" % args.seconds)
-    cmd_status(base, flagship_id=args.flagship, auto_ack=False)
+        print("\n=== WATCH INTERVAL COMPLETE (%ds) ===" % args.seconds)
+        cmd_status(base, flagship_id=args.flagship, auto_ack=False)
+    finally:
+        if not args.keep_speed:
+            req(base, "POST", "/time", {"paused": False, "compression": 1})
 
 
 def main():
@@ -357,6 +377,7 @@ def main():
     p.add_argument("--ignore-tracks", default="", help="Comma-separated track IDs to ignore (e.g. trawlers/airfields)")
     p.add_argument("--state-file", default=default_state, help="Path to persisted watch state JSON")
     p.add_argument("--reset-state", action="store_true", help="Reset persisted watch state before polling")
+    p.add_argument("--keep-speed", action="store_true", help="Do not drop compression back to x1 on exit")
     args = p.parse_args()
     watch(args)
 

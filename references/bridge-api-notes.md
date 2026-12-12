@@ -10,6 +10,9 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   Always unwrap `resp["data"]` (do not read top-level `tracks` or `units`).
 - Check `GET /ping` first on every session: verify `staleDll: false` and `buildStamp`.
 - Unit IDs and track IDs change whenever a save is loaded or a mission restarts — never hardcode IDs across sessions.
+- **Track Filtering Traps (`GET /tracks`)**:
+  - Own launched ordnance (e.g., Exocet SSMs) can briefly appear in `GET /tracks` with `trackId < 7000` (e.g. `1006`) and `side: "Unknown"`. Filter foreign contacts by `trackId >= 7000` (in addition to `side != "Player"`).
+  - Passive bearing-only sonar contacts have `lat: null, lon: null`. Always guard distance functions against `None` before computing ranges!
 - **Own-Unit Damage, Fires, Flooding & Fuel (`GET /units` and `GET /units/{id}`)**:
   - Own units (`mine == true`) expose `integrityPercent`, `damagePercent`, `floodingPercent`, `fireCount`, `isSinking`, `immobile`, and `fuelPercent` on both `GET /units` and `GET /units/{id}`, plus full `damage` (`capsized`, `lastInflictedDamage`, `fires[]`, `systemsTotal`, `systemsDamaged`, `systemsDestroyed`, `damagedSystems[]`) and `fuel` (`currentFuelKg`, `maxFuelKg`, `enduranceSeconds`, `rangeKm`) objects on `GET /units/{id}`. (Foreign hulls keep all of these `null`.)
   - `fireCount` reports only **active** compartment fires (not pre-allocated compartment slot count). Always monitor `damagePercent > 0`, `fireCount > 0`, `floodingPercent > 0`, `isSinking`, `immobile`, and `orderText == "Drifting"` — never rely solely on `destroyed == true`, because a burning or crippled ship remains `destroyed: false` while afloat.
@@ -36,9 +39,10 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - **Formations**:
   - `move`, `course`, and `speed` do **not** accept `"formation": true` (returns 400 `unknown_field`).
   - Send `waypointClear`, `move`, `course`, `telegraph`, and `speed` to the formation leader (`formationLeader: true`). Do **not** send individual `move` commands to wingmen unless you intentionally want them to break formation.
-- **Ship Speed**:
+- **Ship Speed & Torpedo Evasion Steering**:
   - `POST /units/{id}/telegraph {"telegraph": 5}` (notches `-1..5`) reliably commands Flank speed on ship formations.
-  - Carriers temporarily slow down during `Performing Air Ops` (launch/recovery) and resume formation speed afterward.
+  - `POST /units/{id}/heading` sets rudder only and can be overridden by active mission waypoints during torpedo evasion. Always use `POST /units/{id}/waypointClear {}` + `POST /units/{id}/move` for immediate evasive turns.
+  - Carriers/destroyers temporarily slow down (~6 kts) during `Performing Air Ops` (launch/recovery) and resume commanded speed afterward.
 
 ## 4. Aircraft Altitude & Speed
 - **Altitude (`POST /units/{id}/altitude`)**:
@@ -50,8 +54,17 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - Calling `move` resets an aircraft's speed to its default cruise speed (e.g., ~459 kts at altitude). Always send `speed` **after** `move`.
   - Very low airspeeds at high altitude (e.g., `360 kts` at `38,000 ft`) may be clamped back to cruise by the flight model; `380–400 kts` holds reliably on Sea Harriers at `38,000 ft`.
 
-## 5. Sensors, ROE, Identify, and Engage
-- **Radar**: `POST /units/{id}/radar {"on": true|false}` (field is `on`, **not** `enabled`).
+## 5. Sensors, ROE, Identify, Engage, and Exact Field Names
+- **Sensor & Quantity Field Cheat Sheet (Avoid HTTP 400 Traps!)**:
+  - `emcon`, `radar`, `sonar`: `{"on": true|false}` (**not** `enabled` or `emcon`).
+  - `engage`: `{"track_id": T, "ammo": "...", "salvo": N, "allow_unknown": true, "append": true}` (**`salvo`**, **not** `shots`!).
+  - `attack` (identified `objectId`): `{"target": objId, "ammo": "...", "shots": N}` (**`shots`**, **not** `salvo`!).
+  - `fire` (position fire): `{"lat": ..., "lon": ..., "ammo": "...", "shots": N}`.
+  - `sonobuoy`: `{"lat": ..., "lon": ..., "ammo": "usn_ssq-47", "count": N, "strategy": "direct"}` (**`count`**).
+  - `launch`: `{"aircraft": "...", "loadout": "...", "launch_count": N}` (**`launch_count`**).
+- **`attack` vs `engage` on Surface Ships**:
+  - `POST /units/{ship}/attack {"target": objId, "ammo": "fr_mm-38", "shots": 1}` fires standoff anti-ship missiles/guns **without** pulling a surface ship off its pre-plotted safe/mine-clear waypoints.
+  - `POST /units/{ship}/engage` on a surface ship queues an `EngageTask` that may turn/circle the ship to unmask launchers (useful for SAM defense, e.g., unmasking aft Sea Slug launchers, but always restore safe waypoints via `waypointClear` + `move` afterward!).
 - **Weapon Status**: `POST /units/{id}/weapon_status {"status": "free"|"tight"|"hold", "formation": true}`.
   - Disengaging a `Weapons Free` fighter requires setting `"status": "tight"` **first**, then `POST /units/{id}/ceasefire {}`, then `rtb`/`move`. Calling `ceasefire` while still `Weapons Free` lets the AI immediately re-engage nearby hostiles.
 - **Visual Identification (`POST /units/{id}/identify`)**:
@@ -75,7 +88,14 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - **Recall / RTB**:
   - `POST /units/{aircraft}/rtb {}` is much more reliable than `POST /units/{carrier}/recover` for recalling individual aircraft.
   - Once an aircraft enters the carrier landing pattern (`currentWaypoint: "CircuitWaypoint_0"`), `controllable` becomes `false` and `_isInFlight` becomes `false`, so `engage` will refuse it.
-- **Abort Pre-Staged `Ready to Launch` Tasks**: Campaign missions often start with pre-staged aircraft in `PendingLaunchTask` (`label: "Ready to Launch"`, negative `duration`), causing `deck.airgroupOnBoard[].number` to read `0` and `POST /units/{id}/launch` to refuse. Calling `POST /units/{carrier}/abort {"task": "<uid>"}` returns those aircraft to ready inventory within ~1 s so `POST /units/{carrier}/launch` launches them cleanly with your chosen loadout.
+- **Abort Pre-Staged `Ready to Launch` Tasks**: Campaign missions often start with pre-staged aircraft or shipborne helicopters in `PendingLaunchTask` (`label: "Ready to Launch"`, negative `duration`) that sit frozen on deck, causing `deck.airgroupOnBoard[].number` to read `0` and `POST /units/{id}/launch` to refuse. Calling `POST /units/{ship}/abort {"all": true}` (or `{"task": "<uid>"}`) clears the frozen task so `POST /units/{ship}/launch` launches cleanly with your chosen loadout.
+- **Helicopter Takeoff Control & Post-Landing Rearm Cooldown**:
+  - Newly launched helicopters take ~60 s game time after spawn before `hasControl == true` and gain control at low hover altitude (`~25–30 ft`, so poll `hasControl == true`, not `altitude > 120`).
+  - After a helicopter recovers on a destroyer/frigate flight deck, hangar refueling/rearming takes ~15–20 min game time before `POST /units/{ship}/launch` accepts a relaunch (until ready, `launch` returns `ok: false`; inspect `GET /units/{ship}/decktasks` for servicing countdowns).
+- **Helicopter ASW Endpoints (`sonobuoy`, `dip_sonar`, Mk 46 Release)**:
+  - **Sonobuoys (`POST /units/{helo}/sonobuoy`)**: Always use `"strategy": "direct"` when flying the helicopter over the desired drop point (`"strategy": "order"` frequently returns `HTTP 409 order_refused` on helicopters via `SetAttackAtWaypointTask` even when `validate_only: true` passes).
+  - **Dipping Sonar (`POST /units/{helo}/dip_sonar`)**: `{"lat": ..., "lon": ..., "clear_existing": true}` flies the helicopter to the spot, descends to ~25–40 ft hover, and deploys the transducer automatically.
+  - **Airborne Mk 46 Torpedo Envelope (`usn_mk46_air`)**: Enforces `0.5–5.0 nm` release range (`Target too close` if `< 0.5 nm`). Engage **live `fresh: true`** submarine fixes from **`0.8–2.0 nm`** at `~200 ft` (`POST /units/{helo}/engage {"track_id": T, "ammo": "usn_mk46_air", "salvo": 2, "allow_unknown": true}`) rather than hovering directly on top of a stale track.
 
 ## 7. Linear-Campaign Deployment Endpoints
 - `GET /campaign/deployment`: Read active `linear-campaign` missions, selected mission readiness (`canPlay`, `playBlockReason`), deployment zones (IDs, labels, ship min/max limits, assigned ships), task forces & ship conditions, and starting airborne slots + eligible aircraft/sources.
@@ -100,9 +120,9 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 ## 9. Save/Load, In-Mission Reload & Windows Shell Tips
 - `POST /mission/save {"name": "my_save"}` automatically appends `.sav` so `POST /mission/load` can reload it directly.
 - **In-Mission Restart**: Call `POST /mission/load {"reload": true}` to restart an active standalone or linear-campaign mission cleanly in place (reloads to mission start clock, positions, and 0% damage; note `elapsedSeconds` remains cumulative across reloads).
-- **Campaign Load Guard**: `POST /campaign/load` refuses while `scene == "mission"` (even with `force: true`) to avoid wedging Unity into an empty scene; exit to main menu first via `POST /mission/load {"exit_to_menu": true}` or restart in place via `POST /mission/load {"reload": true}`.
-- **High-Compression Script Safety**: Always wrap automated watcher scripts in `try: ... finally:` that drops compression to `x1` and pauses (`POST /time {"compression": 1.0, "paused": true}`) whenever the script exits before `missionEnded: true` so the game never runs unattended at `x5–x100` between turns.
-- **Discrete Time Compression Steps**: `POST /time {"compression": N}` snaps cleanly to Sea Power's discrete steps (`1, 2, 5, 10, 20, 50, 100`).
+- **Campaign Load Guard & `exit_to_menu` Scene**: `POST /campaign/load` refuses while `scene == "mission"` (even with `force: true`) to avoid wedging Unity into an empty scene; exit first via `POST /mission/load {"exit_to_menu": true}` (which unloads `"mission"` onto `"background"`) or restart in place via `POST /mission/load {"reload": true}`.
+- **High-Compression Script Safety**: Always wrap automated watcher scripts in `try: ... finally:` that drops compression to `x1` (`POST /time {"compression": 1.0, "paused": false}` or `paused: true`) whenever the script exits before `missionEnded: true` so the game never runs unattended at `x5–x100` between turns.
+- **Discrete Time Compression Steps (CRITICAL)**: Sea Power's native `GameTime.SetTimeCompression(c)` only accepts exact discrete values **`1, 2, 5, 10, 20, 50, 100`** — passing non-standard values like `15` does **NOT** snap and silently stays at `x1`! In addition, Sea Power automatically drops compression back to `x1` on sonobuoy/contact events, so long transit loops must re-assert a valid discrete compression after verifying no urgent threats exist.
 - **Windows PowerShell (`pwsh`)**: Double-quoted `python -c "... {...} ..."` fails when Python dict/f-string braces are parsed as PowerShell script blocks. Always run `.py` script files or pipe via single-quoted here-string:
   ```powershell
   @'

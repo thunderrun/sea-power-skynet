@@ -1,6 +1,6 @@
 # Sea Power Naval & Carrier Aviation Tactics Playbook
 
-Distilled from live Falklands campaign play (*UK03: Carriers at War* — full 65/65 Victory, 0 ship hits across 13 Royal Navy ships, 14 Argentine aircraft destroyed, entire Argentine carrier task force sunk; *UK04: Raid on Goose Green* — 100% all 6 main & optional objectives completed, 10 enemy aircraft splashed, *MV Rio Carcaraña* & *MV Formosa* sunk, Goose Green observation post & 35 mm GDF batteries suppressed, *RFA Fort Austin* & *Hermes* protected; and *UK04A: The Deseado Trap* — 100/100 Victory, *Seguí D-25* sunk, 5× A244/S torpedoes evaded, *HMS Conqueror* escaped intact at 0% damage).
+Distilled from live Falklands campaign play (*UK03: Carriers at War* — full 65/65 Victory, 0 ship hits across 13 Royal Navy ships, 14 Argentine aircraft destroyed, entire Argentine carrier task force sunk; *UK04: Raid on Goose Green* — 100% all 6 main & optional objectives completed, 10 enemy aircraft splashed, *MV Rio Carcaraña* & *MV Formosa* sunk, Goose Green observation post & 35 mm GDF batteries suppressed, *RFA Fort Austin* & *Hermes* protected; *UK04A: The Deseado Trap* — 100/100 Victory, *Seguí D-25* sunk, 5× A244/S torpedoes evaded, *HMS Conqueror* escaped intact at 0% damage; and *UK05: Falkland Sound* — 120/120 Victory, *HMS Glamorgan D19* intact at 0.0% damage, 3 hostile ships sunk by Exocet, 2 Goose Green Pucarás splashed by Sea Slug Mk 2, and *ARA San Luis* sunk via standoff Wessex HAS.3 active sonobuoys + dipping sonar + Mk 46 torpedoes).
 
 ## 1. Fleet Posture, Layered Air Defense & Terminal Missile Discipline
 - **Forward AAW Picket**: Place long-range SAM destroyers + point-defense frigates (e.g., 2× Type 42 Sea Dart + Type 22 Sea Wolf) 35–45 nm along the primary enemy threat axis. Keep their speed low/station-keeping once positioned so they don't wander into enemy coastal SAMs or surface groups.
@@ -76,7 +76,26 @@ Check own aircraft specs (`MaxFuel`, `CruiseAltitude`, `AltitudeEfficiency`, `Sp
   4. Drop `wp_noisemaker` via `POST /units/{id}/countermeasures` whenever a hostile torpedo closes `< 0.7 nm` until all hostile torpedoes burn out.
 - **Never Leave High Compression Running Unattended**: Always wrap transit scripts in `try ... finally` that resets compression to `x1` and pauses if the script exits before `missionEnded: true` — a single unattended 30-second gap at `x5–x20` can walk a submarine right into a patrolling S-2E's sonobuoy/depth-charge sweep.
 
-## 7. Clean Withdrawal & Mission Completion
-- Recover all airborne aircraft before turning the carrier group away at high speed if time allows.
+## 7. Solo-Ship Littoral Transit, Aft-Launcher SAMs & Standoff Helicopter ASW (UK05 Lessons)
+- **Choose the Right Solo Ship for Submarine Chokepoints**:
+  - In single-ship missions (`MinVessels=1, MaxVessels=1`) with a quiet diesel-electric SSK (`Type 209` *ARA San Luis*) armed with long-range wire-guided torpedoes (`SST-4`, `8–10 nm` range), ships with stronger SAMs (`Type 42` Sea Dart / `Type 22` Sea Wolf) that only carry **Lynx HAS.2** (no dipping sonar or sonobuoys) cannot detect the submarine outside her torpedo envelope.
+  - Deploying a County-class DDG (**HMS Glamorgan D19**) carrying **Wessex HAS.3** (Type 195 dipping sonar + `12× AN/SSQ-47` active sonobuoys + `2× Mk 46 Mod 2` torpedoes + 16 reload torpedoes in ship magazine) unlocks **zero-risk standoff ASW** while keeping 40× Sea Slug Mk 2, 24× Sea Cat Mk 2, and 4× MM-38 Exocet.
+- **Unmask Aft-Mounted SAM Launchers Early**:
+  - Ships with aft-mounted SAM launchers (like County-class `GWS-1` Sea Slug, `6.0–18.0 nm` range) cannot fire dead ahead and lose precious seconds turning while closing an enemy strike.
+  - The moment inbound air tracks appear (`~20–21 nm`), pre-turn broadside (`~90°` off the threat bearing) at **`22–25 kts`**, drop to **`x1`**, and fire **`salvo: 2`** (`allow_unknown: true`, `append: true`) right at **`17.8 nm`** — this yields 4–5 Sea Slug salvos before the `6.0 nm` minimum range and splashes both Pucarás at `7–10 nm` with **0.0% damage**.
+  - Keep ship speed `> 15 kts` during air defense; letting the hull stall at `6 kts` makes it an easy bomb target if any aircraft leaks past long-range SAMs.
+- **Use `attack` (Not `engage`) for Anti-Ship Missiles in Minefields**:
+  - Use `POST /units/{ship}/attack {"target": objId, "ammo": "fr_mm-38", "shots": 1}` after helicopter visual ID so the ship fires Exocets without deviating from safe mine-clear waypoints. Wait until island line-of-sight is clear before firing Exocets down narrow sounds.
+- **Zero-Risk Standoff Helicopter ASW Kill Loop**:
+  1. Hold the parent ship **`15–20+ nm` outside the submarine's chokepoint** at quiet speed (`2–6 kts`) so the SSK can never fire wire-guided torpedoes at the hull.
+  2. Route the ASW helicopter along the opposite shore (`> 6–7 nm` clear of coastal 35 mm Skyguard GDF AAA) and switch to `emcon: true` at `200–400 ft` whenever enemy aircraft are airborne.
+  3. Lay an active `AN/SSQ-47` sonobuoy barrier across the narrows (`"strategy": "direct"`) and follow up with `dip_sonar` — active pings reliably expose quiet battery-running diesel-electric subs.
+  4. Attack **live `fresh: true`** fixes from **`0.8–2.0 nm`** at `~200 ft` (`engage` with `salvo: 2`, `allow_unknown: true`). Avoid engaging stale tracks from `< 0.6 nm` (`Target too close` causes the helicopter to circle while the sub escapes).
+  5. If the first 2 torpedoes miss, drop 2 fresh active sonobuoys directly over the classified sub to hold track, fly the helicopter back along the safe corridor to rearm (~15–20 min deck turnaround), and return for a clean second drop.
+- **Surface Ship Torpedo Evasion**:
+  - If a surface ship ever faces incoming wire-guided torpedoes, use `waypointClear` + `move` (not bare `heading`) with gentle **`20–25°` jinks** to maintain `27–30 kts` speed (hard `180°` turns drop speed to `~15 kts`), and deploy ADC Mk 1 noisemakers via `/countermeasures`.
+
+## 8. Clean Withdrawal & Mission Completion
+- Recover all airborne aircraft before turning the carrier/destroyer away at high speed if time allows.
 - Always check the exact coordinates and radius of the withdrawal zone (a 1.5–5 nm radius area is easy to miss on a rough compass heading!).
-- Call `waypointClear` before issuing the withdrawal `move`, set Flank (`telegraph: 5`) for surface forces or max non-cavitating speed for submarines, and monitor passive sonar/ESM during high-compression transit.
+- Call `waypointClear` before EVERY withdrawal `move` (remember `move` appends waypoints!), set Flank (`telegraph: 5`) for surface forces or max non-cavitating speed for submarines, and monitor passive sonar/ESM during high-compression transit.
