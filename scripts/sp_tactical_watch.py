@@ -24,12 +24,13 @@ Usage:
 """
 
 import argparse
-import json
-import os
-import tempfile
 import time
 
-from sp_ops import DEFAULT_BASE, ack_non_choice_popups, cmd_status, dist_brg_nm, pick_flagship, req, snap_compression
+from sp_ops import (
+    DEFAULT_BASE, DEFAULT_STATE, cmd_status, dist_brg_nm, foreign_tracks,
+    is_ship, load_state, mission_seconds, own_roster, pick_flagship, req,
+    restore_speed, save_state, scope_state, snap_compression, watch_mission,
+)
 
 URGENT_KEYWORDS = (
     "vampire", "missile", "torpedo", "racket", "under fire", "we've been",
@@ -39,31 +40,6 @@ URGENT_KEYWORDS = (
 
 AAM_TOKENS = ("aim-9", "aim-7", "aim-54", "magic", "r-530", "r-60", "r-23", "r-24", "r-27", "r-73", "sidewinder")
 SAM_TOKENS = ("seadart", "seawolf", "seaslug", "seacat", "sm-1", "sm-2", "rim-", "sea_sparrow", "sa-n-", "s-300", "aster")
-
-
-def load_state(path):
-    if path and os.path.exists(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {
-        "configured_air": [],
-        "known_tracks": {},
-        "known_dead": [],
-        "known_health": {},
-        "obj_status": {},
-        "alerted_close": [],
-        "engaged_fast_closers": [],
-    }
-
-
-def save_state(path, state):
-    if not path:
-        return
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
 
 
 def _has_weapon(base, uid, tokens):
@@ -108,7 +84,9 @@ def watch(args):
     base = args.base
     target_speed = snap_compression(max(1, min(args.max_speed, args.speed)))
     ignore_tids = {int(x.strip()) for x in args.ignore_tracks.split(",") if x.strip()}
-    state = load_state(args.state_file)
+    state = {} if args.reset_state else load_state(args.state_file)
+    ms = req(base, "GET", "/mission").get("data") or {}
+    scope_state(state, base, ms)
 
     configured = set(state.get("configured_air") or [])
     known_tracks = dict(state.get("known_tracks") or {})
@@ -124,17 +102,7 @@ def watch(args):
     seen_events = {(e.get("time"), e.get("text")) for e in ev0}
 
     if args.reset_state:
-        configured.clear()
-        known_tracks.clear()
-        known_dead.clear()
-        known_health.clear()
-        obj_status.clear()
-        alerted_close.clear()
-        engaged_fast.clear()
-        us0 = (req(base, "GET", "/units").get("data") or {}).get("units") or []
-        for u in us0:
-            if not u.get("mine"):
-                continue
+        for u in own_roster(base, state):
             if u.get("air") and not u.get("destroyed"):
                 configured.add(u["id"])
             if u.get("destroyed"):
@@ -153,23 +121,11 @@ def watch(args):
             triggers = []
 
             # 1. Popups & Mission state
-            pop = req(base, "GET", "/mission/popups").get("data") or {}
-            if pop.get("modalCount", 0) > 0 or pop.get("messagePaused"):
-                modals = pop.get("modals") or []
-                if any(m.get("hasSecondaryAction") for m in modals):
-                    triggers.append("POPUP_CHOICE: %r" % ([m.get("lines") for m in modals],))
-                else:
-                    acks = ack_non_choice_popups(base)
-                    if acks:
-                        print("[AUTO-ACK] %r" % (acks,), flush=True)
-
-            ms = req(base, "GET", "/mission").get("data") or {}
-            t_now = float(ms.get("elapsedSeconds") or 0.0)
-            if ms.get("missionEnded"):
-                triggers.append("MISSION_ENDED: %s" % ms.get("missionStatus"))
-            elif ms.get("inMission") and not triggers:
-                if ms.get("paused") or abs((ms.get("timeCompression") or 0) - float(target_speed)) > 0.05:
-                    req(base, "POST", "/time", {"paused": False, "compression": target_speed})
+            ms, stop = watch_mission(base)
+            if stop or scope_state(state, base, ms):
+                print(stop or "WATCH STOPPED: mission changed", flush=True)
+                return
+            t_now = mission_seconds(ms)
 
             for ob in ms.get("objectives") or []:
                 oid = ob.get("id")
@@ -180,20 +136,24 @@ def watch(args):
                 obj_status[oid] = cur
 
             # 2. Own units: detect losses, hull damage/fires/flooding/sinking/drifting, and new CAP/helos
-            us = (req(base, "GET", "/units").get("data") or {}).get("units") or []
-            mine = [u for u in us if u.get("mine")]
-            mine_ships = [u for u in mine if (u.get("surface") or u.get("sub")) and not u.get("destroyed") and "Raft" not in (u.get("className") or "")]
-            mine_air = [u for u in mine if u.get("air") and not u.get("destroyed")]
-            ref = pick_flagship(mine, args.flagship)
+            mine = own_roster(base, state)
+            active = [u for u in mine if not u.get("destroyed") and not u.get("missing")]
+            mine_ships = [u for u in active if is_ship(u)]
+            mine_air = [u for u in active if u.get("air")]
+            ref = pick_flagship(active, args.flagship)
             rlat = ref.get("lat") if ref else 0.0
             rlon = ref.get("lon") if ref else 0.0
 
             for u in mine:
                 uid = u["id"]
                 ukey = str(uid)
-                if u.get("destroyed") and uid not in known_dead:
-                    known_dead.add(uid)
-                    triggers.append("OWN_LOSS: %d %s (%s)" % (uid, u.get("name"), u.get("className")))
+                if u.get("missing"):
+                    triggers.append("OWN_MISSING: %d %s (unconfirmed)" % (uid, u.get("name")))
+                    continue
+                if u.get("destroyed"):
+                    if uid not in known_dead:
+                        known_dead.add(uid)
+                        triggers.append("OWN_LOSS: %d %s (%s)" % (uid, u.get("name"), u.get("className")))
                     continue
 
                 # Track real hull damage / fire / flooding / sinking / immobile changes
@@ -205,7 +165,7 @@ def watch(args):
                     "immobile": bool(u.get("immobile")),
                 }
                 prev_h = known_health.get(ukey)
-                if prev_h is not None and not u.get("destroyed"):
+                if prev_h is not None:
                     if (cur_h["dmg"] > prev_h["dmg"] + 0.5
                             or cur_h["fires"] > prev_h["fires"]
                             or cur_h["flood"] > prev_h["flood"] + 1.0
@@ -217,7 +177,7 @@ def watch(args):
                                 cur_h["flood"], cur_h["sinking"], cur_h["immobile"]))
                 known_health[ukey] = cur_h
 
-                if u.get("air") and not u.get("destroyed") and uid not in configured and (u.get("hasControl") or (u.get("altitude") or 0) > 120):
+                if u.get("air") and uid not in configured and (u.get("hasControl") or (u.get("altitude") or 0) > 120):
                     configured.add(uid)
                     if args.auto_cap:
                         req(base, "POST", "/units/%d/weapon_status" % uid, {"status": "free"})
@@ -228,11 +188,10 @@ def watch(args):
 
             # 3. Foreign player-picture tracks + fast-closer air/missile + torpedo/close-sub doctrine
             tracks = (req(base, "GET", "/tracks").get("data") or {}).get("tracks") or []
-            for t in tracks:
-                if t.get("side") in ("Player", "Friendly", "Own"):
-                    continue
-                tid_num = t.get("trackId")
-                if tid_num is None or int(tid_num) < 7000 or tid_num in ignore_tids:
+            ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
+            for t in foreign_tracks(tracks, ev, state):
+                tid_num = int(t["trackId"])
+                if tid_num in ignore_tids:
                     continue
                 tid = str(tid_num)
                 kind = t.get("knownClass") or t.get("detectionKind") or "unknown"
@@ -312,7 +271,6 @@ def watch(args):
                         triggers.append("CLOSE_AIR_TRACK: T%s at %.1f nm from flagship!" % (tid, d_nm))
 
             # 4. New mission events — deduplicated strictly by (time, text)
-            ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
             for e in ev:
                 ekey = (e.get("time"), e.get("text"))
                 if ekey in seen_events:
@@ -337,27 +295,28 @@ def watch(args):
             if triggers:
                 urgent_prefixes = (
                     "URGENT_EVENT", "CLOSE_AIR_TRACK", "CLOSE_SUB_TRACK", "TORPEDO_IN_WATER",
-                    "FAST_CLOSER_ENGAGED", "OWN_LOSS", "OWN_DAMAGE", "POPUP_CHOICE", "MISSION_ENDED",
+                    "FAST_CLOSER_ENGAGED", "OWN_LOSS", "OWN_MISSING", "OWN_DAMAGE",
                 )
                 if any(t.startswith(urgent_prefixes) for t in triggers):
-                    req(base, "POST", "/time", {"paused": False, "compression": 1})
+                    restore_speed(base)
                 print("\n=== WATCH TRIGGER ===")
                 for t in triggers:
                     print("  !", t)
-                cmd_status(base, flagship_id=args.flagship, auto_ack=False)
+                cmd_status(base, flagship_id=args.flagship, auto_ack=False, state_file=args.state_file)
                 return
 
+            if abs((ms.get("timeCompression") or 0) - float(target_speed)) > 0.05:
+                req(base, "POST", "/time", {"paused": False, "compression": target_speed})
             time.sleep(args.poll)
 
         print("\n=== WATCH INTERVAL COMPLETE (%ds) ===" % args.seconds)
-        cmd_status(base, flagship_id=args.flagship, auto_ack=False)
+        cmd_status(base, flagship_id=args.flagship, auto_ack=False, state_file=args.state_file)
     finally:
         if not args.keep_speed:
-            req(base, "POST", "/time", {"paused": False, "compression": 1})
+            restore_speed(base)
 
 
 def main():
-    default_state = os.path.join(tempfile.gettempdir(), "seapower_tactical_watch_state.json")
     p = argparse.ArgumentParser(description="Event-driven Sea Power tactical watchdog")
     p.add_argument("seconds", nargs="?", type=int, default=60, help="Max real-time seconds to watch")
     p.add_argument("--base", default=DEFAULT_BASE, help="Bridge base URL")
@@ -375,7 +334,7 @@ def main():
     p.add_argument("--no-air", action="store_true", help="Do not exit on newly airborne aircraft")
     p.add_argument("--no-tracks", action="store_true", help="Do not exit on new unidentified tracks")
     p.add_argument("--ignore-tracks", default="", help="Comma-separated track IDs to ignore (e.g. trawlers/airfields)")
-    p.add_argument("--state-file", default=default_state, help="Path to persisted watch state JSON")
+    p.add_argument("--state-file", default=DEFAULT_STATE, help="Path to persisted watch state JSON")
     p.add_argument("--reset-state", action="store_true", help="Reset persisted watch state before polling")
     p.add_argument("--keep-speed", action="store_true", help="Do not drop compression back to x1 on exit")
     args = p.parse_args()

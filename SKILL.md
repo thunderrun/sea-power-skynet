@@ -17,21 +17,22 @@ Play *Sea Power* missions continuously through the local HTTP bridge (`http://12
 ## Core Operating Rules
 
 1. **Strict Fog-of-War Fairness & Engagement Discipline**:
-   - Read own units (`mine == true`) from `GET /units` and foreign contacts strictly from `GET /tracks` (authoritative player task-force plotting table).
+   - Read own units (`mine == true`) from `GET /units` and foreign contacts strictly from `GET /tracks` (player plotting table). Exclude Player, Friendly and Neutral tracks. If a friendly classification in the event log conflicts with a bridge label, protect the contact and investigate the discrepancy.
    - Never inspect or act on enemy ground truth (`mine == false`) from `GET /units`.
    - **Fast-Closing Unidentified Air/Missile Contacts — SHOOT IMMEDIATELY**: If an unidentified air or missile contact is closing fast on friendly ships (e.g., `closing > 180 kts` within `55 nm`, or `speed > 320 kts` within `40 nm`, or inbound on a known anti-ship strike corridor), do **NOT** wait for visual ID — drop to `x1` and immediately engage with CAP and SAM ships using `allow_unknown: true` so missile carriers (e.g., Super Etendards with Exocets) are shot down *before* launch range!
    - **Surface & Subsurface Contacts — CLASSIFY FIRST**: Always visually identify (`POST /units/{id}/identify`) or sonar-classify unidentified surface ships and underwater contacts before attacking so neutral freighters/trawlers and whales (`bio_fin_whale`) are never fired on.
    - **Land Targets Around Known Enemy Bases**: Do not risk aircraft doing low-altitude visual ID passes over AAA batteries — bomb known military emplacements around an enemy base directly using appropriate ordnance (`SEAD` cluster bombs / `StrikeLowAlt` retarded bombs).
 2. **Continuous Unpaused Play, Speed Control & Terminal Defense Safety**:
    - Respect the user's requested speed ceiling using **only exact discrete Sea Power steps** (`1, 2, 5, 10, 20, 50, 100`) — non-standard numbers like `15` are ignored and stay at `x1`.
-   - Wrap every automated monitor script in `try: ... finally:` that drops compression back to `x1` on exit so high speed never runs unattended between turns.
+   - Restore `x1` when a monitor exits during active play. Preserve manual pauses and leave choices, victory messages and debriefs untouched. Sending compression alone can resume a paused game.
    - Always drop to `x1` during active dogfights, SAM envelopes, missile/torpedo defense, and final strike ingress/release.
    - **NEVER call `ceasefire` on SAM ships while hostile missiles are inbound**: Calling `ceasefire` before re-issuing `engage` interrupts active terminal point defense (Sea Wolf/Sea Dart). Leave SAM ships `Weapons Free` and use `engage` with `"append": true`.
    - **Watch Exact Quantity Field Names**: `engage` uses `"salvo"`, `attack`/`fire` use `"shots"`, `sonobuoy` uses `"count"`, and `launch` uses `"launch_count"` — mixing `"shots"` into `engage` fails with HTTP 400 and costs lethal SAM firing time!
    - **Verify Damage Honestly**: Never assume a vanished missile track was intercepted — check `GET /mission/events` (deduplicated by `(time, text)` or `seq`, **never** `index > last`) AND own-ship `damagePercent`, `fireCount`, `floodingPercent`, `isSinking`, `immobile`, and `orderText` (`"Drifting"`).
    - Auto-acknowledge informational popups (`POST /mission/popups/ack {"action": "auto"}`); stop and inspect modals with player choices (`hasSecondaryAction: true`) or end-of-mission debriefs.
 3. **Verify Every Order & Objective Ordering**:
-   - Confirm bridge health (`GET /ping`, check `staleDll: false`) and refresh unit/track IDs after every save load or scenario change.
+   - Verify `GET /ping` returns `build.staleDll == false`. Record the starting ship roster and damage. Refresh IDs and the roster after a load, a change in `worldGeneration`, or a reset of `missionSeconds`.
+   - Recheck a missing ship at `GET /units/{id}` using its previously recorded own ID. Report confirmed losses separately from unresolved disappearances. A missing ship has no current health reading. Aircraft can disappear normally on landing.
    - Read **all** main and optional objectives at mission start! Whenever an optional objective specifies *"before completing X"* (e.g., UK04 sinking blockade runners and destroying the observation post before completing the Goose Green gun strike), strictly complete the optional objectives first so the main objective does not end the mission prematurely.
    - Remember that `POST /units/{id}/move` appends waypoints; call `POST /units/{id}/waypointClear {}` first whenever redirecting ships or aircraft immediately.
 
@@ -39,7 +40,7 @@ Play *Sea Power* missions continuously through the local HTTP bridge (`http://12
 When starting from the `linear-campaign` screen (or loading a campaign `.sav`):
 1. `POST /campaign/load {"path": "UK04.sav"}` — load a campaign save from `Saves/campaigns`.
 2. `GET /campaign/deployment` — inspect missions, deployment zone requirements/limits (`Ships: 0–3`, `2–2`, etc.), ship damage/conditions, and starting airborne slots.
-3. `POST /campaign/deploy {"clear_first": true, "assignments": {"Sheffield D80": "Radar Picket Deploy Zone", ...}}` — place ships into zones (verified automatically; check `canPlay` and `playBlockReason`).
+3. Save the initial campaign under a unique name before editing. Use `POST /campaign/deploy` with an `assignments` map and leave `clear_first` off for incremental changes. Check `verified`, read the zone rosters back and confirm `canPlay`. Replacement stations have individual IDs even when the requested zone is `__replacement_screen`.
 4. `POST /campaign/airborne {"mode": "auto"}` (or explicit `assignments`) — fill Starting Airborne Flights (e.g., `CAP 2/2`) from deployed carriers/airbases.
 5. `POST /campaign/save {"name": "UK04_deployed"}` (optional backup) -> `POST /campaign/play {}` to launch the mission.
 
@@ -103,7 +104,8 @@ When a destroyer/frigate must transit a submarine-threatened chokepoint:
 ### Phase 4 — Recovery & Objective Completion
 - Recover airborne aircraft safely before steaming far away.
 - Verify exact coordinates and radius of any withdrawal/exit zone so the flagship sails straight into the zone center (`waypointClear` + `move` + `telegraph: 5`).
-- Monitor `GET /mission` until `missionEnded: true` and verify all main and optional objectives.
+- Check `missionStatus`, `debriefOpen`, the objective flags and `GET /mission/popups` together. A victory choice can pause the game while `missionEnded` is still false. Record the result before choosing the labeled exit. Verify campaign completion in a separate named save.
+- For UK06, follow the [San Carlos Water checklist](./references/uk06.md) to distinguish the score, flagship condition and campaign losses.
 
 ## References & Helpers
 

@@ -8,10 +8,11 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   {"cmd": 123, "ok": true, "data": { ... }}
   ```
   Always unwrap `resp["data"]` (do not read top-level `tracks` or `units`).
-- Check `GET /ping` first on every session: verify `staleDll: false` and `buildStamp`.
+- Check `GET /ping` at startup. Verify `build.staleDll == false` and compare `build.stamp` with `build.onDiskStamp`.
+- Prefer `GET /mission` → `missionSeconds` for the current session clock. On an older bridge, compare the time on a player track with the event log. The legacy `elapsedSeconds` can include earlier attempts. Verify the mission timer separately after loading a mid-mission save.
 - Unit IDs and track IDs change whenever a save is loaded or a mission restarts — never hardcode IDs across sessions.
 - **Track Filtering Traps (`GET /tracks`)**:
-  - Own launched ordnance (e.g., Exocet SSMs) can briefly appear in `GET /tracks` with `trackId < 7000` (e.g. `1006`) and `side: "Unknown"`. Filter foreign contacts by `trackId >= 7000` (in addition to `side != "Player"`).
+  - A track number alone does not establish allegiance. Keep friendly classifications from the player log. Older builds labeled allied UK06 transports and helicopters as Enemy. Treat conflicts as protected until resolved. The corrected bridge reports allied tracks as Friendly.
   - Passive bearing-only sonar contacts have `lat: null, lon: null`. Always guard distance functions against `None` before computing ranges!
 - **Own-Unit Damage, Fires, Flooding & Fuel (`GET /units` and `GET /units/{id}`)**:
   - Own units (`mine == true`) expose `integrityPercent`, `damagePercent`, `floodingPercent`, `fireCount`, `isSinking`, `immobile`, and `fuelPercent` on both `GET /units` and `GET /units/{id}`, plus full `damage` (`capsized`, `lastInflictedDamage`, `fires[]`, `systemsTotal`, `systemsDamaged`, `systemsDestroyed`, `damagedSystems[]`) and `fuel` (`currentFuelKg`, `maxFuelKg`, `enduranceSeconds`, `rangeKm`) objects on `GET /units/{id}`. (Foreign hulls keep all of these `null`.)
@@ -27,7 +28,7 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - Setting `"compression"` internally unpauses unless `"paused": true` is also sent.
 - **Popups**:
   - Poll `GET /mission/popups` (`modalCount`, `briefingOpen`, `messagePaused`, `modals`).
-  - Only auto-ack (`POST /mission/popups/ack {"action": "auto"}`) when `hasSecondaryAction` is `false` and `missionEnded` is `false`.
+  - Only auto-ack informational messages during active play. Inspect `missionStatus`, `missionEnded`, `debriefOpen` and all modal actions first. In UK06 the victory popup and debrief both appeared before the native end flag changed.
   - Leave end-of-mission debriefs and choice dialogs open for inspection.
 
 ## 3. Movement, Waypoints, and Surface Steering
@@ -119,9 +120,9 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 
 ## 9. Save/Load, In-Mission Reload & Windows Shell Tips
 - `POST /mission/save {"name": "my_save"}` automatically appends `.sav` so `POST /mission/load` can reload it directly.
-- **In-Mission Restart**: Call `POST /mission/load {"reload": true}` to restart an active standalone or linear-campaign mission cleanly in place (reloads to mission start clock, positions, and 0% damage; note `elapsedSeconds` remains cumulative across reloads).
+- **In-mission restart** uses `POST /mission/load {"reload": true}`. Refresh IDs and capture starting damage again. Campaign ships can enter a mission already damaged.
 - **Campaign Load Guard & `exit_to_menu` Scene**: `POST /campaign/load` refuses while `scene == "mission"` (even with `force: true`) to avoid wedging Unity into an empty scene; exit first via `POST /mission/load {"exit_to_menu": true}` (which unloads `"mission"` onto `"background"`) or restart in place via `POST /mission/load {"reload": true}`.
-- **High-Compression Script Safety**: Always wrap automated watcher scripts in `try: ... finally:` that drops compression to `x1` (`POST /time {"compression": 1.0, "paused": false}` or `paused: true`) whenever the script exits before `missionEnded: true` so the game never runs unattended at `x5–x100` between turns.
+- **High compression** belongs inside a monitored `try` block. In `finally`, reread the game state and reduce speed to `x1` only if play is still running. Leave manual pauses, player choices and result screens untouched.
 - **Discrete Time Compression Steps (CRITICAL)**: Sea Power's native `GameTime.SetTimeCompression(c)` only accepts exact discrete values **`1, 2, 5, 10, 20, 50, 100`** — passing non-standard values like `15` does **NOT** snap and silently stays at `x1`! In addition, Sea Power automatically drops compression back to `x1` on sonobuoy/contact events, so long transit loops must re-assert a valid discrete compression after verifying no urgent threats exist.
 - **Windows PowerShell (`pwsh`)**: Double-quoted `python -c "... {...} ..."` fails when Python dict/f-string braces are parsed as PowerShell script blocks. Always run `.py` script files or pipe via single-quoted here-string:
   ```powershell

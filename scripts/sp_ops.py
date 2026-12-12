@@ -15,12 +15,15 @@ Usage:
 import argparse
 import json
 import math
-import sys
+import os
+import re
+import tempfile
 import time
 import urllib.error
 import urllib.request
 
 DEFAULT_BASE = "http://127.0.0.1:19080"
+DEFAULT_STATE = os.path.join(tempfile.gettempdir(), "seapower_tactical_watch_state.json")
 DISCRETE_COMPRESSIONS = (1, 2, 5, 10, 20, 50, 100)
 
 
@@ -59,22 +62,144 @@ def dist_brg_nm(lat1, lon1, lat2, lon2):
     return nm, brg
 
 
-def ack_non_choice_popups(base):
-    """Auto-acknowledge informational popups; leave choice modals & mission-end screens untouched."""
+def mission_seconds(ms):
+    """The legacy elapsedSeconds may span multiple plays in one process."""
+    value = ms.get("missionSeconds")
+    return float(value if value is not None else ms.get("elapsedSeconds") or 0)
+
+
+def mission_finished(ms):
+    # Victory can precede missionEnded by the entire duration of the debrief.
+    return bool(ms.get("missionEnded") or ms.get("debriefOpen")
+                or ms.get("missionStatus") not in (None, "", "InProgress"))
+
+
+def restore_speed(base):
+    # Setting compression alone unpauses Sea Power. Never touch a choice or debrief.
     ms = req(base, "GET", "/mission").get("data") or {}
-    if ms.get("missionEnded"):
+    if (ms.get("inMission") and not mission_finished(ms)
+            and not ms.get("messagePaused") and not ms.get("menuOpen")
+            and (ms.get("timeCompression") or 0) > 1):
+        pop = req(base, "GET", "/mission/popups").get("data") or {}
+        if not pop or pop.get("debriefOpen") or pop.get("modalCount") or pop.get("messagePaused"):
+            return
+        req(base, "POST", "/time", {"paused": bool(ms.get("paused")), "compression": 1})
+
+
+def ack_non_choice_popups(base, ms=None):
+    """Auto-acknowledge informational popups; leave choice modals & mission-end screens untouched."""
+    if ms is None:
+        ms = req(base, "GET", "/mission").get("data") or {}
+    if not ms.get("inMission") or mission_finished(ms):
         return []
     pop = req(base, "GET", "/mission/popups").get("data") or {}
+    if not pop or pop.get("debriefOpen"):
+        return [{"skippedChoiceModal": True, "reason": "debrief or popup state unavailable"}]
     if not (pop.get("briefingOpen") or pop.get("modalCount", 0) > 0 or pop.get("messagePaused")):
         return []
     modals = pop.get("modals") or []
-    if any(m.get("hasSecondaryAction") for m in modals):
-        return [{"skippedChoiceModal": True, "lines": (modals[0].get("lines") or [])[:4]}]
+    for modal in modals:
+        if modal.get("hasSecondaryAction"):
+            return [{"skippedChoiceModal": True, "lines": (modal.get("lines") or [])[:4]}]
     acks = [{"type": m.get("type"), "lines": (m.get("lines") or [])[:4]} for m in modals]
     res = req(base, "POST", "/mission/popups/ack", {"action": "auto"})
-    if not res.get("ok"):
-        req(base, "POST", "/mission/popups/ack", {"action": "primary"})
-    return acks
+    if not res.get("ok") or not (res.get("data") or {}).get("acknowledged"):
+        # A choice may have appeared between the read and the auto-ack.
+        return [{"skippedChoiceModal": True, "reason": "auto-ack refused"}]
+    return acks or [{"type": "briefing"}]
+
+
+def watch_mission(base):
+    """Return a runnable mission or an explicit stop reason before issuing any orders."""
+    ms = req(base, "GET", "/mission").get("data") or {}
+    if ms.get("inMission") and not mission_finished(ms):
+        acks = ack_non_choice_popups(base, ms)
+        if any(a.get("skippedChoiceModal") for a in acks):
+            return ms, "POPUP_CHOICE: %s" % json.dumps(acks)
+        if acks:
+            print("[AUTO-ACK]", json.dumps(acks), flush=True)
+            ms = req(base, "GET", "/mission").get("data") or {}
+    if mission_finished(ms):
+        return ms, "MISSION_ENDED: %s" % ms.get("missionStatus")
+    if not ms.get("inMission") or ms.get("menuOpen") or ms.get("messagePaused"):
+        return ms, "WATCH STOPPED: no playable mission or menu open"
+    if ms.get("paused"):
+        return ms, "WATCH STOPPED: game paused"
+    return ms, None
+
+
+def load_state(path):
+    if path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
+def save_state(path, state):
+    if path:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+
+
+def scope_state(state, base, ms):
+    """Discard cached IDs on a change of bridge, mission, world or a clock rewind."""
+    key = [base, ms.get("missionPath") or ms.get("missionName"), ms.get("worldGeneration")]
+    now = mission_seconds(ms)
+    changed = state.get("world") != key or now + 0.5 < state.get("clock", 0)
+    if changed:
+        state.clear()
+    state.update(world=key, clock=now)
+    return changed
+
+
+def is_raft(u):
+    return any(re.search(r"(?:\b|life|_)raft\b", u.get(k) or "", re.I) for k in ("name", "className"))
+
+
+def is_ship(u):
+    return (u.get("surface") or u.get("sub")) and not is_raft(u)
+
+
+def own_roster(base, state):
+    """Only check missing ships previously seen as own. A missing ID alone proves no loss."""
+    units = (req(base, "GET", "/units").get("data") or {}).get("units")
+    if units is None:
+        raise RuntimeError("Own roster unavailable")
+    mine = [u for u in units if u.get("mine") and not is_raft(u)]
+    ships = state.setdefault("ships", {})
+    present = {str(u["id"]) for u in mine}
+    for u in mine:
+        if is_ship(u):
+            ships[str(u["id"])] = {k: u.get(k) for k in
+                                   ("id", "mine", "name", "className", "surface", "sub", "destroyed")}
+    for key, old in ships.items():
+        if key in present:
+            continue
+        if not old.get("destroyed"):
+            det = req(base, "GET", "/units/%d" % old["id"]).get("data") or {}
+            if (det.get("mine") and det.get("id") == old["id"] and det.get("name") == old["name"]
+                    and det.get("destroyed")):
+                old["destroyed"] = True
+        mine.append(dict(old, missing=not old.get("destroyed")))
+    return mine
+
+
+def foreign_tracks(tracks, events, state):
+    # Older bridges sometimes reported allies as Enemy. A friendly classification
+    # from the player's event log is a veto, even after that entry leaves the log.
+    friendly = set(state.get("friendly_tracks", []))
+    for event in events:
+        match = re.search(r"\bTrack (\d+) classified as friendly\b", event.get("text") or "", re.I)
+        if match:
+            friendly.add(int(match.group(1)))
+    state["friendly_tracks"] = sorted(friendly)
+    return [t for t in tracks if t.get("side") in ("Enemy", "Unknown", "Neutral")
+            and t.get("trackId") is not None and int(t["trackId"]) >= 7000
+            and int(t["trackId"]) not in friendly]
 
 
 def pick_flagship(mine_units, explicit_id=None):
@@ -82,7 +207,7 @@ def pick_flagship(mine_units, explicit_id=None):
         hit = next((u for u in mine_units if u["id"] == explicit_id), None)
         if hit:
             return hit
-    ships = [u for u in mine_units if u.get("surface") and not u.get("destroyed") and "Raft" not in (u.get("className") or "")]
+    ships = [u for u in mine_units if u.get("surface") and not u.get("destroyed") and not is_raft(u)]
     if not ships:
         return mine_units[0] if mine_units else None
     # Prefer carrier / aviation-capable flagship, then first formation leader, then first ship
@@ -98,7 +223,7 @@ def discover_decks(base, mine_units):
     for u in mine_units:
         if u.get("destroyed") or u.get("air"):
             continue
-        if "Raft" in (u.get("className") or ""):
+        if is_raft(u):
             continue
         d = req(base, "GET", "/units/%d/deck" % u["id"]).get("data") or {}
         deck = d.get("deck") or {}
@@ -134,14 +259,17 @@ def cmd_decks(base):
                     tk.get("label"), tk.get("aircraftType"), tk.get("cancelled"), tk.get("isRTB"), info[:70]))
 
 
-def cmd_status(base, flagship_id=None, auto_ack=True):
+def cmd_status(base, flagship_id=None, auto_ack=True, state_file=DEFAULT_STATE):
     if auto_ack:
         acks = ack_non_choice_popups(base)
         if acks:
             print("POPUPS:", json.dumps(acks))
 
     ms = req(base, "GET", "/mission").get("data") or {}
-    t_sec = ms.get("elapsedSeconds") or 0.0
+    if not ms.get("inMission"):
+        print("No active mission.")
+        return
+    t_sec = mission_seconds(ms)
     print("=== MISSION t=%.0fs (%.1f min) paused=%s x%s ended=%s status=%s ===" % (
         t_sec, t_sec / 60.0, ms.get("paused"), ms.get("timeCompression"),
         ms.get("missionEnded"), ms.get("missionStatus")))
@@ -149,24 +277,26 @@ def cmd_status(base, flagship_id=None, auto_ack=True):
         mark = "DONE" if ob.get("isCompleted") else ("FAIL" if ob.get("isFailed") else "OPEN")
         print("  [%s] %s: %s" % (mark, ob.get("id"), ob.get("text")))
 
-    us = (req(base, "GET", "/units").get("data") or {}).get("units") or []
-    mine = [u for u in us if u.get("mine")]
-    ref = pick_flagship(mine, flagship_id)
+    state = load_state(state_file)
+    scope_state(state, base, ms)
+    mine = own_roster(base, state)
+    ref = pick_flagship([u for u in mine if not u.get("missing") and not u.get("destroyed")], flagship_id)
     rlat = ref.get("lat") if ref else 0.0
     rlon = ref.get("lon") if ref else 0.0
     ref_name = ref.get("name") if ref else "origin"
 
-    ships = [u for u in mine if u.get("surface") or u.get("sub")]
+    ships = [u for u in mine if is_ship(u)]
     airs = [u for u in mine if u.get("air")]
     dead = [u for u in mine if u.get("destroyed")]
-    live_ships = [s for s in ships if not s.get("destroyed") and "Raft" not in (s.get("className") or "")]
+    live_ships = [s for s in ships if not s.get("destroyed") and not s.get("missing")]
     dead_ships = [s for s in ships if s.get("destroyed")]
-    print("\nOWN SHIPS/SUBS (%d live, %d dead; bearings ref=%s):" % (len(live_ships), len(dead_ships), ref_name))
+    missing = len(ships) - len(live_ships) - len(dead_ships)
+    print("\nOWN SHIPS/SUBS (%d live, %d confirmed losses, %d missing since first observation, ref=%s):" %
+          (len(live_ships), len(dead_ships), missing, ref_name))
     for s in ships:
-        if "Raft" in (s.get("className") or ""):
-            continue
-        if s.get("destroyed"):
-            print("  [SUNK] %d %s (%s)" % (s["id"], s.get("name"), s.get("className")))
+        if s.get("destroyed") or s.get("missing"):
+            mark = "DESTROYED" if s.get("destroyed") else "MISSING, UNCONFIRMED"
+            print("  [%s] %d %s (%s)" % (mark, s["id"], s.get("name"), s.get("className")))
             continue
         det = req(base, "GET", "/units/%d" % s["id"]).get("data") or {}
         dmg = s.get("damagePercent")
@@ -213,12 +343,9 @@ def cmd_status(base, flagship_id=None, auto_ack=True):
 
     # Strictly player-picture tracks only (never read enemy /units!); skip own 1xxx ordnance tracks
     tracks = (req(base, "GET", "/tracks").get("data") or {}).get("tracks") or []
-    foreign = [
-        t for t in tracks
-        if t.get("side") not in ("Player", "Friendly", "Own")
-        and t.get("trackId") is not None
-        and int(t["trackId"]) >= 7000
-    ]
+    ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
+    foreign = foreign_tracks(tracks, ev, state)
+    save_state(state_file, state)
     print("\nPLAYER TRACKS (%d foreign):" % len(foreign))
     rows = []
     for t in foreign:
@@ -235,7 +362,6 @@ def cmd_status(base, flagship_id=None, auto_ack=True):
             ("%.3f" % t["lon"]) if t.get("lon") is not None else "?",
             t.get("fresh"), t.get("live")))
 
-    ev = (req(base, "GET", "/mission/events?limit=12").get("data") or {}).get("events") or []
     print("\nRECENT EVENTS:")
     for e in ev[-10:]:
         print("  [%s] %s" % (e.get("time", "")[11:19], e.get("text")))
@@ -260,24 +386,29 @@ def cmd_campaign(base):
         print("  Airborne: %s (%s)" % (s.get("summary"), s.get("details") or "none"))
 
 
-def cmd_watch(base, seconds, speed):
+def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
     snapped = snap_compression(speed) if speed is not None else None
-    if snapped is not None:
-        req(base, "POST", "/time", {"paused": False, "compression": snapped})
+    state = load_state(state_file)
     ev0 = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
     seen = {(e.get("time"), e.get("text")) for e in ev0}
     deadline = time.time() + seconds
     try:
         while time.time() < deadline:
-            acks = ack_non_choice_popups(base)
-            if acks:
-                print("[POPUP]", json.dumps(acks), flush=True)
-            ms = req(base, "GET", "/mission").get("data") or {}
-            if ms.get("missionEnded"):
-                print("[MISSION ENDED]", ms.get("missionStatus"), flush=True)
+            ms, stop = watch_mission(base)
+            if stop:
+                print(stop, flush=True)
                 break
-            if ms.get("paused"):
-                req(base, "POST", "/time", {"paused": False})
+            scope_state(state, base, ms)
+            previous = {k for k, v in state.get("ships", {}).items() if not v.get("destroyed")}
+            roster = own_roster(base, state)
+            save_state(state_file, state)
+            losses = [u["name"] for u in roster if str(u["id"]) in previous and u.get("destroyed")]
+            if losses:
+                print("[SHIP LOSS]", losses, flush=True)
+                break
+            if snapped is not None:
+                req(base, "POST", "/time", {"paused": False, "compression": snapped})
+                snapped = None
             ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
             for e in ev:
                 key = (e.get("time"), e.get("text"))
@@ -287,7 +418,7 @@ def cmd_watch(base, seconds, speed):
             time.sleep(2.0)
     finally:
         # Never leave high compression running unattended between turns.
-        req(base, "POST", "/time", {"paused": False, "compression": 1})
+        restore_speed(base)
 
 
 def main():
@@ -298,10 +429,11 @@ def main():
     p.add_argument("--flagship", type=int, default=None, help="Explicit flagship unit ID for range/bearing reference")
     p.add_argument("--speed", type=int, default=None, help="Optional time compression for 'watch'")
     p.add_argument("--no-auto-ack", action="store_true", help="Do not auto-ack popups during status")
+    p.add_argument("--state-file", default=DEFAULT_STATE, help="Shared watcher ship roster for status/watch")
     args = p.parse_args()
 
     if args.cmd == "status":
-        cmd_status(args.base, flagship_id=args.flagship, auto_ack=not args.no_auto_ack)
+        cmd_status(args.base, flagship_id=args.flagship, auto_ack=not args.no_auto_ack, state_file=args.state_file)
     elif args.cmd == "decks":
         cmd_decks(args.base)
     elif args.cmd == "campaign":
@@ -309,7 +441,7 @@ def main():
     elif args.cmd == "ack":
         print(json.dumps(ack_non_choice_popups(args.base)))
     elif args.cmd == "watch":
-        cmd_watch(args.base, args.seconds, args.speed)
+        cmd_watch(args.base, args.seconds, args.speed, args.state_file)
 
 
 if __name__ == "__main__":

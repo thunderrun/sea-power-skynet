@@ -8,6 +8,7 @@ Distilled from live Falklands 1982 campaign victories (*UK03: Carriers at War*, 
 
 - `SKILL.md` — Core agent workflow and operational discipline
 - `references/bridge-api-notes.md` — Exact HTTP bridge routes, response envelopes, unit telemetry, submarine controls, and Windows PowerShell tips
+- [UK06 checklist](references/uk06.md) covers San Carlos deployment, loss verification, and preserving the campaign result for UK07.
 - `references/tactics-playbook.md` — Fleet AAW posture, terminal SAM defense, CAP management, zero-loss Hi-Lo-Hi carrier strike profiles, SEAD/AAA suppression, and submarine evasion
 - `scripts/sp_ops.py` — Shared HTTP client and fleet/air/strike helpers
 - `scripts/sp_tactical_watch.py` — Continuous tactical monitor with fast-closer auto-engage and damage/event tracking
