@@ -9,6 +9,7 @@ Usage:
   python sp_ops.py decks    [--base URL]
   python sp_ops.py campaign [--base URL]
   python sp_ops.py ack      [--base URL]
+  python sp_ops.py exit-debrief [--base URL]
   python sp_ops.py watch    [SECONDS] [--speed N] [--base URL]
 """
 
@@ -69,38 +70,53 @@ def mission_seconds(ms):
 
 
 def mission_finished(ms):
-    # Victory can precede missionEnded by the entire duration of the debrief.
-    return bool(ms.get("missionEnded") or ms.get("debriefOpen")
-                or ms.get("missionStatus") not in (None, "", "InProgress"))
+    """UK01 can report Victory while its optional search clock is still running."""
+    return bool(ms.get("missionEnded") or ms.get("debriefOpen"))
+
+
+def result_pending(ms):
+    return not mission_finished(ms) and ms.get("missionStatus") not in (None, "", "InProgress")
+
+
+def popup_open(pop):
+    return bool(pop.get("briefingOpen") or pop.get("modalCount") or pop.get("modals")
+                or pop.get("messagePaused"))
 
 
 def restore_speed(base):
     # Setting compression alone unpauses Sea Power. Never touch a choice or debrief.
     ms = req(base, "GET", "/mission").get("data") or {}
     if (ms.get("inMission") and not mission_finished(ms)
+            and ms.get("missionStatus") in (None, "", "InProgress", "Victory")
+            and not ms.get("paused") and not ms.get("sceneTransitionInProgress")
             and not ms.get("messagePaused") and not ms.get("menuOpen")
             and (ms.get("timeCompression") or 0) > 1):
         pop = req(base, "GET", "/mission/popups").get("data") or {}
-        if not pop or pop.get("debriefOpen") or pop.get("modalCount") or pop.get("messagePaused"):
+        if not pop or pop.get("debriefOpen") or pop.get("menuOpen") or popup_open(pop):
             return
-        req(base, "POST", "/time", {"paused": bool(ms.get("paused")), "compression": 1})
+        req(base, "POST", "/time", {"paused": False, "compression": 1})
 
 
-def ack_non_choice_popups(base, ms=None):
+def ack_non_choice_popups(base, ms=None, auto_ack=True):
     """Auto-acknowledge informational popups; leave choice modals & mission-end screens untouched."""
     if ms is None:
         ms = req(base, "GET", "/mission").get("data") or {}
-    if not ms.get("inMission") or mission_finished(ms):
+    if not ms.get("inMission") or mission_finished(ms) or ms.get("sceneTransitionInProgress"):
         return []
     pop = req(base, "GET", "/mission/popups").get("data") or {}
-    if not pop or pop.get("debriefOpen"):
-        return [{"skippedChoiceModal": True, "reason": "debrief or popup state unavailable"}]
-    if not (pop.get("briefingOpen") or pop.get("modalCount", 0) > 0 or pop.get("messagePaused")):
+    if pop.get("debriefOpen"):
+        return [{"skippedChoiceModal": True, "debriefOpen": True}]
+    if not pop or (pop.get("menuOpen") and not popup_open(pop)):
+        return [{"skippedChoiceModal": True, "reason": "menu open or popup state unavailable"}]
+    if not popup_open(pop):
         return []
     modals = pop.get("modals") or []
-    for modal in modals:
-        if modal.get("hasSecondaryAction"):
-            return [{"skippedChoiceModal": True, "lines": (modal.get("lines") or [])[:4]}]
+    if (not auto_ack or result_pending(ms) or any(m.get("hasSecondaryAction") for m in modals)
+            or (pop.get("menuOpen") and not pop.get("briefingOpen"))):
+        # The primary and secondary labels can be reversed or localized.
+        return [{"skippedChoiceModal": True, "actionMessage": m.get("actionMessage"),
+                 "secondaryActionMessage": m.get("secondaryActionMessage"),
+                 "lines": (m.get("lines") or [])[:4]} for m in (modals or [{}])]
     acks = [{"type": m.get("type"), "lines": (m.get("lines") or [])[:4]} for m in modals]
     res = req(base, "POST", "/mission/popups/ack", {"action": "auto"})
     if not res.get("ok") or not (res.get("data") or {}).get("acknowledged"):
@@ -109,23 +125,56 @@ def ack_non_choice_popups(base, ms=None):
     return acks or [{"type": "briefing"}]
 
 
-def watch_mission(base):
+def watch_mission(base, auto_ack=True):
     """Return a runnable mission or an explicit stop reason before issuing any orders."""
     ms = req(base, "GET", "/mission").get("data") or {}
     if ms.get("inMission") and not mission_finished(ms):
-        acks = ack_non_choice_popups(base, ms)
+        acks = ack_non_choice_popups(base, ms, auto_ack=auto_ack)
+        if any(a.get("debriefOpen") for a in acks):
+            return dict(ms, debriefOpen=True), "DEBRIEF_OPEN: %s" % ms.get("missionStatus")
         if any(a.get("skippedChoiceModal") for a in acks):
             return ms, "POPUP_CHOICE: %s" % json.dumps(acks)
         if acks:
             print("[AUTO-ACK]", json.dumps(acks), flush=True)
-            ms = req(base, "GET", "/mission").get("data") or {}
-    if mission_finished(ms):
+            # A second dialog may be waiting behind the notice we just dismissed.
+            return watch_mission(base, auto_ack=False)
+    if ms.get("debriefOpen"):
+        return ms, "DEBRIEF_OPEN: %s" % ms.get("missionStatus")
+    if ms.get("missionEnded"):
         return ms, "MISSION_ENDED: %s" % ms.get("missionStatus")
+    if ms.get("sceneTransitionInProgress"):
+        return ms, "WATCH STOPPED: scene transition in progress"
+    if result_pending(ms) and ms.get("missionStatus") != "Victory":
+        return ms, "RESULT_PENDING: %s" % ms.get("missionStatus")
     if not ms.get("inMission") or ms.get("menuOpen") or ms.get("messagePaused"):
         return ms, "WATCH STOPPED: no playable mission or menu open"
     if ms.get("paused"):
         return ms, "WATCH STOPPED: game paused"
     return ms, None
+
+
+def exit_debrief(base, timeout=60):
+    """Leave an inspected debrief once. A submitted request alone is not a scene change."""
+    ms = req(base, "GET", "/mission").get("data") or {}
+    if (not ms.get("inMission") or not ms.get("debriefOpen")
+            or ms.get("sceneTransitionInProgress")):
+        raise RuntimeError("No active debrief ready for exit")
+    pop = req(base, "GET", "/mission/popups").get("data") or {}
+    if not pop.get("debriefOpen") or pop.get("modalCount") or pop.get("modals") or pop.get("briefingOpen"):
+        raise RuntimeError("Debrief changed or a dialog is open")
+    response = req(base, "POST", "/mission/load", {"exit_to_menu": True})
+    data = response.get("data") or {}
+    if not (response.get("ok") and data.get("executed") and data.get("submitted")):
+        raise RuntimeError("Exit unconfirmed: %s" % (data.get("error") or response.get("error") or response))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        ms = req(base, "GET", "/mission").get("data") or {}
+        scene = ms.get("scene")
+        if (scene and scene != "mission" and ms.get("inMission") is False
+                and not ms.get("debriefOpen") and not ms.get("sceneTransitionInProgress")):
+            return scene
+        time.sleep(0.5)
+    raise RuntimeError("Exit submitted but scene change unconfirmed. Inspect /mission before retrying.")
 
 
 def load_state(path):
@@ -270,9 +319,11 @@ def cmd_status(base, flagship_id=None, auto_ack=True, state_file=DEFAULT_STATE):
         print("No active mission.")
         return
     t_sec = mission_seconds(ms)
-    print("=== MISSION t=%.0fs (%.1f min) paused=%s x%s ended=%s status=%s ===" % (
+    print("=== MISSION t=%.0fs (%.1f min) paused=%s x%s ended=%s debrief=%s status=%s ===" % (
         t_sec, t_sec / 60.0, ms.get("paused"), ms.get("timeCompression"),
-        ms.get("missionEnded"), ms.get("missionStatus")))
+        ms.get("missionEnded"), ms.get("debriefOpen"), ms.get("missionStatus")))
+    if result_pending(ms):
+        print("RESULT_PENDING: inspect objectives and popups before leaving the mission.")
     for ob in ms.get("objectives") or []:
         mark = "DONE" if ob.get("isCompleted") else ("FAIL" if ob.get("isFailed") else "OPEN")
         print("  [%s] %s: %s" % (mark, ob.get("id"), ob.get("text")))
@@ -423,7 +474,8 @@ def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
 
 def main():
     p = argparse.ArgumentParser(description="Zero-cheat Sea Power tactical status & deck CLI")
-    p.add_argument("cmd", nargs="?", default="status", choices=["status", "decks", "campaign", "ack", "watch"])
+    p.add_argument("cmd", nargs="?", default="status",
+                   choices=["status", "decks", "campaign", "ack", "watch", "exit-debrief"])
     p.add_argument("seconds", nargs="?", type=int, default=45, help="Watch duration in seconds (for 'watch')")
     p.add_argument("--base", default=DEFAULT_BASE, help="Bridge base URL")
     p.add_argument("--flagship", type=int, default=None, help="Explicit flagship unit ID for range/bearing reference")
@@ -440,6 +492,11 @@ def main():
         cmd_campaign(args.base)
     elif args.cmd == "ack":
         print(json.dumps(ack_non_choice_popups(args.base)))
+    elif args.cmd == "exit-debrief":
+        try:
+            print("DEBRIEF_EXITED: scene=%s" % exit_debrief(args.base))
+        except RuntimeError as exc:
+            p.exit(1, "%s\n" % exc)
     elif args.cmd == "watch":
         cmd_watch(args.base, args.seconds, args.speed, args.state_file)
 

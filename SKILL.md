@@ -1,24 +1,20 @@
 ---
 name: seapower-tactical-play
 description: >-
-  Tactical doctrine, bridge API operating procedures, and reusable zero-cheat Python
-  scripts for commanding Sea Power missions continuously via the dsh-seapower-mcp HTTP
-  bridge (http://127.0.0.1:19080). Use whenever asked to play, command, automate, or
-  assist with a Sea Power mission or campaign through the bridge, especially carrier
-  air defense, standoff reconnaissance, coordinated hi-lo-hi bombing strikes, helicopter
-  standoff ASW (active sonobuoys + dipping sonar), submarine stealth, and real-time
-  speed/event management.
+  Play and monitor Sea Power missions and linear campaigns through the local
+  dsh-seapower-mcp HTTP bridge. Use for deployment, live play, debriefs,
+  campaign saves and isolated headless replay comparisons.
 ---
 
 # Sea Power Tactical Play Commander
 
-Play *Sea Power* missions continuously through the local HTTP bridge (`http://127.0.0.1:19080`) using strictly player-side information, real-time speed discipline, and coordinated naval aviation doctrine.
+Play *Sea Power* through the local HTTP bridge (`http://127.0.0.1:19080`). Use the player's view by default. The Python helpers in this skill always use that view. For explicitly requested reveal-all trials, use the [isolated campaign workflow](#isolated-campaign-batches).
 
 ## Core Operating Rules
 
 1. **Strict Fog-of-War Fairness & Engagement Discipline**:
    - Read own units (`mine == true`) from `GET /units` and foreign contacts strictly from `GET /tracks` (player plotting table). Exclude Player, Friendly and Neutral tracks. If a friendly classification in the event log conflicts with a bridge label, protect the contact and investigate the discrepancy.
-   - Never inspect or act on enemy ground truth (`mine == false`) from `GET /units`.
+   - During player-view runs, never inspect or act on enemy ground truth (`mine == false`) from `GET /units`.
    - **Fast-Closing Unidentified Air/Missile Contacts — SHOOT IMMEDIATELY**: If an unidentified air or missile contact is closing fast on friendly ships (e.g., `closing > 180 kts` within `55 nm`, or `speed > 320 kts` within `40 nm`, or inbound on a known anti-ship strike corridor), do **NOT** wait for visual ID — drop to `x1` and immediately engage with CAP and SAM ships using `allow_unknown: true` so missile carriers (e.g., Super Etendards with Exocets) are shot down *before* launch range!
    - **Surface & Subsurface Contacts — CLASSIFY FIRST**: Always visually identify (`POST /units/{id}/identify`) or sonar-classify unidentified surface ships and underwater contacts before attacking so neutral freighters/trawlers and whales (`bio_fin_whale`) are never fired on.
    - **Land Targets Around Known Enemy Bases**: Do not risk aircraft doing low-altitude visual ID passes over AAA batteries — bomb known military emplacements around an enemy base directly using appropriate ordnance (`SEAD` cluster bombs / `StrikeLowAlt` retarded bombs).
@@ -29,7 +25,7 @@ Play *Sea Power* missions continuously through the local HTTP bridge (`http://12
    - **NEVER call `ceasefire` on SAM ships while hostile missiles are inbound**: Calling `ceasefire` before re-issuing `engage` interrupts active terminal point defense (Sea Wolf/Sea Dart). Leave SAM ships `Weapons Free` and use `engage` with `"append": true`.
    - **Watch Exact Quantity Field Names**: `engage` uses `"salvo"`, `attack`/`fire` use `"shots"`, `sonobuoy` uses `"count"`, and `launch` uses `"launch_count"` — mixing `"shots"` into `engage` fails with HTTP 400 and costs lethal SAM firing time!
    - **Verify Damage Honestly**: Never assume a vanished missile track was intercepted — check `GET /mission/events` (deduplicated by `(time, text)` or `seq`, **never** `index > last`) AND own-ship `damagePercent`, `fireCount`, `floodingPercent`, `isSinking`, `immobile`, and `orderText` (`"Drifting"`).
-   - Auto-acknowledge informational popups (`POST /mission/popups/ack {"action": "auto"}`); stop and inspect modals with player choices (`hasSecondaryAction: true`) or end-of-mission debriefs.
+   - Auto-acknowledge informational popups during ordinary play with `POST /mission/popups/ack {"action": "auto"}`. Stop for player choices, result messages and debriefs.
 3. **Verify Every Order & Objective Ordering**:
    - Verify `GET /ping` returns `build.staleDll == false`. Record the starting ship roster and damage. Refresh IDs and the roster after a load, a change in `worldGeneration`, or a reset of `missionSeconds`.
    - Recheck a missing ship at `GET /units/{id}` using its previously recorded own ID. Report confirmed losses separately from unresolved disappearances. A missing ship has no current health reading. Aircraft can disappear normally on landing.
@@ -104,14 +100,24 @@ When a destroyer/frigate must transit a submarine-threatened chokepoint:
 ### Phase 4 — Recovery & Objective Completion
 - Recover airborne aircraft safely before steaming far away.
 - Verify exact coordinates and radius of any withdrawal/exit zone so the flagship sails straight into the zone center (`waypointClear` + `move` + `telegraph: 5`).
-- Check `missionStatus`, `debriefOpen`, the objective flags and `GET /mission/popups` together. A victory choice can pause the game while `missionEnded` is still false. Record the result before choosing the labeled exit. Verify campaign completion in a separate named save.
+- Treat `missionStatus=Victory` alone as provisional. In UK01 the game can award victory while the optional Santa Fe search still has an hour of simulation time left. If the clock is running and no dialog is open, continue toward remaining objectives. Preserve manual pauses.
+- Inspect `GET /mission` and `GET /mission/popups` together. For a result choice, record objectives, score and losses. Read `actionMessage` and `secondaryActionMessage` and choose the labeled **Exit mission** action when ready. Button order can vary.
+- The choice opens the debrief. Once `debriefOpen=true`, record the final result even if `missionEnded=false`. Run `python scripts/sp_ops.py exit-debrief` from this skill's folder to leave it once. The command verifies the scene change. Check the new campaign autosave separately before advancing.
 - For UK06, follow the [San Carlos Water checklist](./references/uk06.md) to distinguish the score, flagship condition and campaign losses.
+
+## Isolated campaign batches
+
+Use the [campaign batch guide](./references/campaign-batches.md) for PowerShell commands, native event numbers, checkpoint comparisons and interrupted-run recovery.
+
+- Enable **reveal all units** only when the user requests it and only in a separate headless game copy. Verify the lab identity, run ID, process ID and mailbox before issuing commands. Keep saves, logs and monitor state apart from live play. Preserve native damage, losses, scoring, objectives and unlock rules.
+- Start each candidate from a copy of the same campaign checkpoint. Record the attempt number, parent checkpoint, native debrief and resulting save. Check eligibility, losses, penalties, victory grade and score. Campaign attempts use the normal game random state. Carry the selected save forward. Keep timeouts, standalone scenarios and incomplete trials separate from campaign wins.
+- For the original UK campaign, UK08 is `Mission25`. After its debrief, open the surrender, newspaper and final results events in order. Verify `IsComplete=True` in all four sections `[Mission25]` through `[Mission28]` of a fresh named campaign save. An unlocked event or a single victory flag is insufficient evidence of completion.
 
 ## References & Helpers
 
 - **Bridge API Contract & Gotchas**: [references/bridge-api-notes.md](./references/bridge-api-notes.md) — exact payload schemas, waypoint/speed/altitude quirks, carrier/helicopter flight deck & ASW behavior, and PowerShell invocation rules.
 - **Naval Aviation & Fleet Tactics Playbook**: [references/tactics-playbook.md](./references/tactics-playbook.md) — battle-tested lessons from Falklands UK03 (*Carriers at War*, 65/65), UK04 (*Raid on Goose Green*, 100%), UK04A (*The Deseado Trap*, 100/100), and UK05 (*Falkland Sound*, 120/120 at 0% damage).
 - **Executable Scripts**:
-  - [scripts/sp_ops.py](./scripts/sp_ops.py) — zero-cheat `status`, auto-discovered carrier `decks`, popup `ack`, and lightweight `watch`.
+  - [scripts/sp_ops.py](./scripts/sp_ops.py) — player-view `status`, `decks`, `campaign`, informational popup `ack`, `watch` and explicit `exit-debrief`.
   - [scripts/sp_tactical_watch.py](./scripts/sp_tactical_watch.py) — event-driven tactical watchdog with speed control, auto-drop to `x1` on threats, and optional auto-CAP setup.
   - [scripts/sp_strike_wave.py](./scripts/sp_strike_wave.py) — coordinated hi-lo-hi EMCON stealth strike rally, dive, and safe Winchester RTB helper.

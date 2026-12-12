@@ -25,7 +25,7 @@ import argparse
 import math
 import time
 
-from sp_ops import DEFAULT_BASE, dist_brg_nm, req
+from sp_ops import DEFAULT_BASE, dist_brg_nm, req, watch_mission
 
 
 def parse_ids(raw):
@@ -79,12 +79,10 @@ def cmd_dive(args):
     leveled = False
     deadline = time.time() + args.timeout
     while time.time() < deadline:
-        ms = req(args.base, "GET", "/mission").get("data") or {}
-        if ms.get("missionEnded"):
-            print("[MISSION ENDED]")
+        _, stop = watch_mission(args.base, auto_ack=False)
+        if stop:
+            print(stop)
             return
-        if ms.get("paused"):
-            req(args.base, "POST", "/time", {"paused": False})
 
         alts = []
         dists = []
@@ -195,6 +193,10 @@ def main():
     pr.add_argument("--force", action="store_true", help="Force RTB even if bombs remain")
 
     args = p.parse_args()
+    _, stop = watch_mission(args.base, auto_ack=False)
+    if stop:
+        print(stop)
+        return
     if args.cmd == "config":
         cmd_config(args)
     elif args.cmd == "sync":
