@@ -1,0 +1,112 @@
+# Sea Power Bridge API Operational Notes & Gotchas
+
+Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`+) running on `http://127.0.0.1:19080`.
+
+## 1. Response Envelope, Unit Health & Event Polling Discipline
+- Every HTTP JSON response uses the envelope:
+  ```json
+  {"cmd": 123, "ok": true, "data": { ... }}
+  ```
+  Always unwrap `resp["data"]` (do not read top-level `tracks` or `units`).
+- Check `GET /ping` first on every session: verify `staleDll: false` and `buildStamp`.
+- Unit IDs and track IDs change whenever a save is loaded or a mission restarts — never hardcode IDs across sessions.
+- **Own-Unit Damage, Fires, Flooding & Fuel (`GET /units` and `GET /units/{id}`)**:
+  - Own units (`mine == true`) expose `integrityPercent`, `damagePercent`, `floodingPercent`, `fireCount`, `isSinking`, `immobile`, and `fuelPercent` on both `GET /units` and `GET /units/{id}`, plus full `damage` (`capsized`, `lastInflictedDamage`, `fires[]`, `systemsTotal`, `systemsDamaged`, `systemsDestroyed`, `damagedSystems[]`) and `fuel` (`currentFuelKg`, `maxFuelKg`, `enduranceSeconds`, `rangeKm`) objects on `GET /units/{id}`. (Foreign hulls keep all of these `null`.)
+  - `fireCount` reports only **active** compartment fires (not pre-allocated compartment slot count). Always monitor `damagePercent > 0`, `fireCount > 0`, `floodingPercent > 0`, `isSinking`, `immobile`, and `orderText == "Drifting"` — never rely solely on `destroyed == true`, because a burning or crippled ship remains `destroyed: false` while afloat.
+- **`GET /mission/events` Cursor Trap (CRITICAL)**:
+  - Native `EventLog` stores the **newest** alert at slot `0`. While `GET /mission/events` returns rows in chronological order (`oldest -> newest`), `row["index"]` is the native slot (`0 = newest`, increasing for older alerts!).
+  - **NEVER** filter by `e["index"] > last_ev` (that skips every new alert after the first poll!) and **NEVER** slice by `len(ev) > seen` (breaks once the event log hits `limit=200`).
+  - Always deduplicate using a `(e["time"], e["text"])` set or monotonic `e["seq"]`.
+
+## 2. Time Compression & Popups
+- **Exact Route**: `POST /time` accepts **only** `{"compression": <float>, "paused": <bool>}`.
+  - Do **not** call `/time/compression`, `/time/scale`, `/time/pause`, or pass `"speed"` — those return 400/404.
+  - Setting `"compression"` internally unpauses unless `"paused": true` is also sent.
+- **Popups**:
+  - Poll `GET /mission/popups` (`modalCount`, `briefingOpen`, `messagePaused`, `modals`).
+  - Only auto-ack (`POST /mission/popups/ack {"action": "auto"}`) when `hasSecondaryAction` is `false` and `missionEnded` is `false`.
+  - Leave end-of-mission debriefs and choice dialogs open for inspection.
+
+## 3. Movement, Waypoints, and Surface Steering
+- **`move` and `course` APPEND waypoints**:
+  - `POST /units/{id}/move {"lat": ..., "lon": ..., "height_state": "NoChange"|"VeryLow"|"Low"|...}`
+  - `POST /units/{id}/course {"degrees": ..., "nm": ...}`
+  - If a ship or aircraft already has a mission waypoint, `move`/`course` appends behind it and the unit will keep following its old heading until that waypoint finishes.
+  - **Fix**: Always call `POST /units/{id}/waypointClear {}` immediately before `move` or `course` when changing direction immediately.
+- **Formations**:
+  - `move`, `course`, and `speed` do **not** accept `"formation": true` (returns 400 `unknown_field`).
+  - Send `waypointClear`, `move`, `course`, `telegraph`, and `speed` to the formation leader (`formationLeader: true`). Do **not** send individual `move` commands to wingmen unless you intentionally want them to break formation.
+- **Ship Speed**:
+  - `POST /units/{id}/telegraph {"telegraph": 5}` (notches `-1..5`) reliably commands Flank speed on ship formations.
+  - Carriers temporarily slow down during `Performing Air Ops` (launch/recovery) and resume formation speed afterward.
+
+## 4. Aircraft Altitude & Speed
+- **Altitude (`POST /units/{id}/altitude`)**:
+  - Accepts `{"feet": N, "formation": true}` or `{"meters": M, "formation": true}` (converted internally via `SeaPower.Utils.heightInFeetToUnity` / `heightInMeterToUnity`).
+  - For persisting altitude into existing waypoints, `POST /units/{id}/vertical {"mode": "preset_height", "preset": P, "update_waypoints": true}` is also available (`GET /units/{id}/vertical` lists each preset's exact `feet`/`meters`).
+  - Watch out for `move` with `height_state: "Low"` (drops Sea Harriers to ~50–200 ft) vs `height_state: "VeryLow"` (ideal for wave-top stealth strike ingress) vs `"NoChange"`.
+- **Speed (`POST /units/{id}/speed`)**:
+  - Accepts `{"knots": K}` (`0..2500` kts for aircraft, `-10..80` kts for ships/subs).
+  - Calling `move` resets an aircraft's speed to its default cruise speed (e.g., ~459 kts at altitude). Always send `speed` **after** `move`.
+  - Very low airspeeds at high altitude (e.g., `360 kts` at `38,000 ft`) may be clamped back to cruise by the flight model; `380–400 kts` holds reliably on Sea Harriers at `38,000 ft`.
+
+## 5. Sensors, ROE, Identify, and Engage
+- **Radar**: `POST /units/{id}/radar {"on": true|false}` (field is `on`, **not** `enabled`).
+- **Weapon Status**: `POST /units/{id}/weapon_status {"status": "free"|"tight"|"hold", "formation": true}`.
+  - Disengaging a `Weapons Free` fighter requires setting `"status": "tight"` **first**, then `POST /units/{id}/ceasefire {}`, then `rtb`/`move`. Calling `ceasefire` while still `Weapons Free` lets the AI immediately re-engage nearby hostiles.
+- **Visual Identification (`POST /units/{id}/identify`)**:
+  - Accepts `{"track_id": 7017}` even when `side == "Unknown"` and `identified == false`.
+  - On fixed-wing aircraft, sets native `_ai._objectToIdentify` and clears non-guiding attack tasks.
+- **UI-Style Engage (`POST /units/{id}/engage`)**:
+  - Accepts `{"track_id": 7052, "ammo": "rn_mk13_1000lb", "ammo_type": "...", "salvo": 3, "formation": true, "append": true, "allow_unknown": true}`.
+  - Fixed-wing aircraft auto-pick default ammo if omitted, auto-detach solo wingmen unless `formation: true`, and queue native `InsertEngageTask` (`MoveToEngage`, `LowLevelIngress`, 30mm `Performing Pursuit`).
+  - **Fast-closing unknown air/missile threats**: pass `"allow_unknown": true` so CAP and SAM ships shoot immediately without waiting for visual ID.
+  - **Terminal SAM missile defense**: pass `"append": true` and **NEVER** call `POST /units/{id}/ceasefire` on a SAM ship while enemy missiles are inbound — `ceasefire` interrupts active terminal SAM intercepts.
+  - Hard-blocks self/friendly even with `force: true`.
+  - Refuses already-destroyed targets with `{"ok": false, "error": {"code": "refused", "message": "target is already destroyed"}}` — a clean zero-cheat confirmation that a previously engaged ship or gun emplacement is destroyed.
+- **Ammo Readback (`GET /units/{id}/ammo`)**:
+  - Returns a flat map at `data["ammo"]`, e.g. `{"rn_mk13_1000lb": 3, "rn_cal_30mm": 260, "rn_tank_230_frs": 2}`.
+  - **Bug Trap**: Do **not** assume `data["weapons"]` exists — checking an empty default list will falsely read `0 bombs` and abort an armed strike!
+
+## 6. Carrier Flight Deck Operations
+- **Inspect Deck**: `GET /units/{carrier}/deck` gives exact `fileName` (e.g. `rn_frs1`), ready `number`, and available `loadouts`; `GET /units/{carrier}/decktasks` shows `Preparing to Launch`, `Ready to Launch`, `Launching`, `Landing`, `RTB`, and `Servicing` (`CoolDownTask`) with remaining countdowns in `info`.
+- **Launch**: `POST /units/{carrier}/launch {"aircraft": "rn_frs1", "loadout": "Strike", "launch_count": 2}` (field is `launch_count`, **not** `count`).
+  - Launches are asynchronous (`confirmation: "submitted"`); poll `GET /units` for newly spawned airborne aircraft.
+- **Recall / RTB**:
+  - `POST /units/{aircraft}/rtb {}` is much more reliable than `POST /units/{carrier}/recover` for recalling individual aircraft.
+  - Once an aircraft enters the carrier landing pattern (`currentWaypoint: "CircuitWaypoint_0"`), `controllable` becomes `false` and `_isInFlight` becomes `false`, so `engage` will refuse it.
+- **Abort Pre-Staged `Ready to Launch` Tasks**: Campaign missions often start with pre-staged aircraft in `PendingLaunchTask` (`label: "Ready to Launch"`, negative `duration`), causing `deck.airgroupOnBoard[].number` to read `0` and `POST /units/{id}/launch` to refuse. Calling `POST /units/{carrier}/abort {"task": "<uid>"}` returns those aircraft to ready inventory within ~1 s so `POST /units/{carrier}/launch` launches them cleanly with your chosen loadout.
+
+## 7. Linear-Campaign Deployment Endpoints
+- `GET /campaign/deployment`: Read active `linear-campaign` missions, selected mission readiness (`canPlay`, `playBlockReason`), deployment zones (IDs, labels, ship min/max limits, assigned ships), task forces & ship conditions, and starting airborne slots + eligible aircraft/sources.
+- `POST /campaign/deploy`: Assign ships by hull name (`"Sheffield D80"`) or `instanceId` to zones (`{"clear_first": true, "assignments": {"Sheffield D80": "Radar Picket Deploy Zone", ...}}`), or use `{"mode": "auto"}` / `{"mode": "reset"}`. Verifies every ship landed in its target zone.
+- `POST /campaign/airborne`: Configure Starting Airborne Flights (`{"mode": "auto"}`, `{"mode": "clear"}`, or explicit `assignments` array). Run **after** deploying carriers/airbases so eligible aircraft sources exist.
+- `POST /campaign/select`, `POST /campaign/save`, `POST /campaign/load`, `POST /campaign/play`: Select timeline events, save/load `.sav` files under `Saves/campaigns/`, and launch the selected mission once `canPlay == true`.
+
+## 8. Submarine Operations, Wire-Guided Torpedoes & Countermeasures
+- **Submarine Telemetry (`GET /units/{id}/sub`)**:
+  - Exposes `altitude`, `cavitationOnsetKts`, `cavitationForbidden`, `isCavitating`, `noise`, `wiresInUse`, `hasFreeWire`, `wireSpeedLimitKnots`, `currentPresetDepth`, and `raisedMastsCount`.
+  - Use `GET /units/{id}/vertical` to read the hull's exact `presetDepthsFeet` (`0..6`) and `POST /units/{id}/vertical {"mode": "preset_depth", "preset": P, "update_waypoints": true}` to dive safely. Avoid raw `mode: "depth"` near or above crush depth.
+- **Wire-Guided Torpedo Speed Cap & Cutting Wires (`POST /units/{id}/cut_wires`)**:
+  - Firing wire-guided torpedoes (e.g. `rn_mark24_mod1` Tigerfish) enforces a `10 kt` speed cap (`wireSpeedLimitKnots: 10.0`) while wires remain connected, preventing high-speed torpedo evasion.
+  - Call `POST /units/{id}/cut_wires {}` immediately after launch to invoke `SeaPower.Submarine.CutAllTorpedoWires()`, releasing the speed limit (`wiresInUse -> 0`, `wireSpeedLimitKnots -> null`) so the submarine can sprint at max non-cavitating speed (`cavitationOnsetKts - 1 kt`) while the torpedoes continue homing autonomously.
+- **Cavitation Override (`POST /units/{id}/cavitation`)**:
+  - Accepts `{"forbidden": true|false}` (maps to `Submarine.CavitationForbidden.Value`) to toggle automatic cavitation speed limiting.
+- **Manual Noisemaker Deployment (`POST /units/{id}/countermeasures`)**:
+  - Player submarines do **not** reliably auto-deploy noisemakers against incoming torpedoes; drop them explicitly via `POST /units/{id}/countermeasures {"kind": "noisemaker", "ammo": "wp_noisemaker"}` when a hostile torpedo closes `< 0.7 nm`.
+- **Torpedo Tube Launch Depth**:
+  - Submarines climbing from deep water (`~400 ft`) automatically ascend toward max tube launch depth (`~250–340 ft`) to fire torpedoes. Factor this delay into snap shots and cut wires once tubes report empty (`ammo` decremented / `wiresInUse >= salvo`).
+
+## 9. Save/Load, In-Mission Reload & Windows Shell Tips
+- `POST /mission/save {"name": "my_save"}` automatically appends `.sav` so `POST /mission/load` can reload it directly.
+- **In-Mission Restart**: Call `POST /mission/load {"reload": true}` to restart an active standalone or linear-campaign mission cleanly in place (reloads to mission start clock, positions, and 0% damage; note `elapsedSeconds` remains cumulative across reloads).
+- **Campaign Load Guard**: `POST /campaign/load` refuses while `scene == "mission"` (even with `force: true`) to avoid wedging Unity into an empty scene; exit to main menu first via `POST /mission/load {"exit_to_menu": true}` or restart in place via `POST /mission/load {"reload": true}`.
+- **High-Compression Script Safety**: Always wrap automated watcher scripts in `try: ... finally:` that drops compression to `x1` and pauses (`POST /time {"compression": 1.0, "paused": true}`) whenever the script exits before `missionEnded: true` so the game never runs unattended at `x5–x100` between turns.
+- **Discrete Time Compression Steps**: `POST /time {"compression": N}` snaps cleanly to Sea Power's discrete steps (`1, 2, 5, 10, 20, 50, 100`).
+- **Windows PowerShell (`pwsh`)**: Double-quoted `python -c "... {...} ..."` fails when Python dict/f-string braces are parsed as PowerShell script blocks. Always run `.py` script files or pipe via single-quoted here-string:
+  ```powershell
+  @'
+  import urllib.request
+  print(urllib.request.urlopen("http://127.0.0.1:19080/ping").read().decode())
+  '@ | python -
+  ```
