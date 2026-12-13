@@ -16,13 +16,11 @@ Skynet 让 Codex 等支持 MCP 的 AI 客户端接入《Sea Power: Naval Combat 
 
 ## 实战示例 · UK07
 
-UK07 任务全长 70 分钟。**第 59 分钟**，AI 报告 11 艘两栖舰全部完好，己方无一被击中，随后恢复 5 倍速，继续监看最后 11 分钟。
+Skynet 在聊天中实时汇报任务进展，并在任务结束后总结结果。
 
-[![UK07 任务进行中的聊天截图，展示 AI 实时更新任务进度和舰队状态](assets/uk07-live-run.png)](assets/uk07-live-run.png)
+[![UK07 实时进展](assets/uk07-live-run.png)](assets/uk07-live-run.png)
 
-**UK07 任务复盘**按波次列出了时间和结果。AI 报告己方零损失，12 架海鹞全部幸存，13 个单位晋升为老兵。
-
-[![UK07 任务复盘截图，展示各波次时间、结果和单位晋升情况](assets/uk07-debrief.png)](assets/uk07-debrief.png)
+[![UK07 任务复盘](assets/uk07-debrief.png)](assets/uk07-debrief.png)
 
 ## 安装与首次启动
 

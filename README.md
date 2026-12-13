@@ -16,13 +16,11 @@ Skynet connects an MCP client such as Codex to *Sea Power: Naval Combat in the M
 
 ## Skynet in action · UK07
 
-At **minute 59 of 70**, the agent reports that all 11 amphibious ships are intact and no friendly units have been hit. It then switches back to 5× speed for the remaining 11 minutes.
+Skynet posts live updates in chat during the mission and summarizes the results afterward.
 
-[![Live UK07 chat showing mission updates and a fleet status report](assets/uk07-live-run.png)](assets/uk07-live-run.png)
+[![Live UK07 updates](assets/uk07-live-run.png)](assets/uk07-live-run.png)
 
-The **UK07 debrief** breaks down the results by wave. The agent reports that all 12 Sea Harriers survived, friendly forces took no losses and 13 units earned Veteran status.
-
-[![UK07 debrief with a timeline of each wave, outcomes and promotions](assets/uk07-debrief.png)](assets/uk07-debrief.png)
+[![UK07 mission summary](assets/uk07-debrief.png)](assets/uk07-debrief.png)
 
 ## Get running
 
