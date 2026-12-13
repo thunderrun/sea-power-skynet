@@ -124,7 +124,8 @@ def build_stage(temp, game, mod):
                     "headless/*.ps1", "headless/*.py", "headless/README.md",
                     "commander/*.md", "commander/references/*.md", "commander/scripts/*.py",
                     "launcher/*.ps1", "launcher/setup.py", "Check.bat", "Uninstall.bat",
-                    "Setup-Headless.bat", "Connect-Codex.bat", "README*.md", "CREDITS.md"):
+                    "Setup-Headless.bat", "Connect-Codex.bat", "README*.md", "CREDITS.md",
+                    "assets/skynet-banner.png"):
         for src in SOURCE.glob(pattern):
             dest = app / src.relative_to(SOURCE)
             dest.parent.mkdir(parents=True, exist_ok=True)

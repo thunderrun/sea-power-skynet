@@ -57,6 +57,10 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(Path(mcp["args"][-1]), self.mod / "mcp_server.py")
         self.assertTrue((self.home / "app/commander/SKILL.md").is_file())
         self.assertTrue((self.home / "app/headless/Resolve-HeadlessPython.ps1").is_file())
+        banner = "assets/skynet-banner.png"
+        self.assertEqual((self.home / "app" / banner).read_bytes(), (ROOT / banner).read_bytes())
+        for guide in ("README.md", "README.zh-CN.md"):
+            self.assertIn(f"]({banner})", (self.home / "app" / guide).read_text("utf-8"))
         self.assertIn("MCP OK", self.run_bat())
         self.assertEqual((self.mod / "persona.md").read_bytes(), b"player")
         self.run_bat("Uninstall")

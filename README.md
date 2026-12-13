@@ -2,6 +2,8 @@
 
 **English** · [简体中文](README.zh-CN.md)　|　[Download for Windows x64](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip) · [Release notes and SHA-256](https://github.com/thunderrun/sea-power-skynet/releases/latest)
 
+![Sea Power Skynet — a ship and helicopter crossing a stormy sea at sunset](assets/skynet-banner.png)
+
 **Give your AI the watch. Ask for the log.**
 
 Skynet connects an MCP client such as Codex to *Sea Power: Naval Combat in the Missile Age*. Ask the agent to read the current scenario, check progress or play under your direction. The optional runner can load a scenario in a separate, windowless copy of the game and record what happened.

@@ -2,6 +2,8 @@
 
 [English](README.md) · **简体中文**　|　[下载 Windows x64 安装包](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip) · [版本说明与 SHA-256 校验值](https://github.com/thunderrun/sea-power-skynet/releases/latest)
 
+![海权天网｜夕阳下，军舰破浪前行，直升机从上空飞过](assets/skynet-banner.png)
+
 **把舰桥交给 AI 值班。回来记得查航海日志。**
 
 Skynet 让 Codex 等支持 MCP 的 AI 客户端接入《Sea Power: Naval Combat in the Missile Age》。你可以先让 AI 读一遍当前局势、核对任务进度，再决定要不要让它操作游戏。想看看同一场景多跑几次会发生什么，还可以用独立的无窗口副本做对比，逐次查看运行记录。
