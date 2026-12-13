@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**　|　[下载 Windows x64 安装包](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip) · [版本说明与 SHA-256 校验值](https://github.com/thunderrun/sea-power-skynet/releases/latest)
 
-![海权天网｜夕阳下，军舰破浪前行，直升机从上空飞过](assets/skynet-banner.png)
+![海权天网｜夕阳下，一架海鹞战机飞越皇家海军“竞技神”号航空母舰](assets/skynet-banner.png)
 
 **把舰桥交给 AI 值班。回来记得查航海日志。**
 
