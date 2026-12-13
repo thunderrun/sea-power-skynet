@@ -1,0 +1,17 @@
+# Local game copies, loader packages, build outputs and run receipts
+/work/
+/.lab/
+/runs/
+/game/
+**/Sea Power_Data/
+**/BepInEx/
+**/bin/
+**/obj/
+*.dll
+*.exe
+*.zip
+*.sav
+*.log
+*.jsonl
+__pycache__/
+*.pyc

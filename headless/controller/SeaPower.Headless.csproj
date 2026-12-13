@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Managed>$(SeaPowerRoot)/Sea Power_Data/Managed</Managed>
+  </PropertyGroup>
+  <Target Name="CheckLocalReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(Managed)/Seapower-Scripts.dll') Or !Exists('$(SeaPowerRoot)/BepInEx/core/BepInEx.dll')"
+           Text="Set SeaPowerRoot to your Sea Power installation or lab copy with BepInEx 5 installed." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="BepInEx" HintPath="$(SeaPowerRoot)/BepInEx/core/BepInEx.dll" Private="false" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(Managed)/Newtonsoft.Json.dll" Private="false" />
+    <Reference Include="Noesis.NoesisGUI" HintPath="$(Managed)/Noesis.NoesisGUI.dll" Private="false" />
+    <Reference Include="Seapower-Scripts" HintPath="$(Managed)/Seapower-Scripts.dll" Private="false" />
+    <Reference Include="UniRx" HintPath="$(Managed)/UniRx.dll" Private="false" />
+    <Reference Include="UnityEngine" HintPath="$(Managed)/UnityEngine.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(Managed)/UnityEngine.CoreModule.dll" Private="false" />
+  </ItemGroup>
+</Project>
