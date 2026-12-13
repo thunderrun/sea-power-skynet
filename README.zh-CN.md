@@ -1,0 +1,62 @@
+# Sea Power Skynet ｜ 海权天网
+
+[English](README.md) · **简体中文**　|　[下载 Windows x64 安装包](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip) · [版本说明与 SHA-256 校验值](https://github.com/thunderrun/sea-power-skynet/releases/latest)
+
+**把舰桥交给 AI 值班。回来记得查航海日志。**
+
+Skynet 让 Codex 等支持 MCP 的 AI 客户端接入《Sea Power: Naval Combat in the Missile Age》。你可以先让 AI 读一遍当前局势、核对任务进度，再决定要不要让它操作游戏。想看看同一场景多跑几次会发生什么，还可以用独立的无窗口副本做对比，逐次查看运行记录。
+
+| 组件 | 用途 |
+| --- | --- |
+| [Bridge 桥接插件](bridge/) | 连接游戏与本机 MCP 服务。可以先做只读检查。 |
+| [Commander 指挥技能](commander/) | 给 AI 使用的 `seapower-tactical-play` 技能、参考资料和 Python 辅助脚本。 |
+| [Headless 无窗口运行器](headless/) | 使用独立的游戏配置，支持重复运行、记录模拟时间和生成战役报告。 |
+
+## 安装与首次启动
+
+需要 Windows x64、Steam 版游戏、游戏目录写入权限，以及兼容的模组加载器。安装包内含编译好的两个插件和独立的 Python 运行环境，无需另装 Git、编译器或系统版 Python。
+
+1. **首次使用先装加载器。** 已装好 Keel 或[独立版 AnchorChain](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html) 的玩家可以跳过。其他玩家请在 Steam 订阅 [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459)，打开创意工坊目录 `steamapps\workshop\content\1286220\3835527459`，运行 `KeelSetup.exe`，点击 **Install**。
+2. **退出游戏。** [下载 Windows 安装包](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip)，解压到路径较短的本地文件夹，双击 **`Install.bat`**。程序会查找 Steam 游戏库、校验插件、部署桥接文件并测试 MCP 启动。若未找到加载器，会提示补装。
+3. **在游戏的 Mods 菜单启用模组。** 勾选加载器和 **海权 Agent 桥接（Sea Power Agent Bridge）**，重启游戏。如果还订阅了工坊版桥接插件，只启用其中一份。
+4. **进入主菜单后双击 `Check.bat`。** 同时看到 `MCP OK` 和 `Live game bridge OK` 才表示游戏连接验证通过。若显示离线，说明本机服务已启动，游戏端连接仍待检查。
+
+### 接入 AI 客户端
+
+**Codex 用户**　如果能在命令行运行 `codex.exe`，双击 **`Connect-Codex.bat`**，然后重启 Codex。这一步会注册名为 `seapower` 的 MCP 服务，并将技能复制到 `$CODEX_HOME\skills\seapower-tactical-play`，默认位于 `%USERPROFILE%\.codex\skills`。已有技能会原样保留，遇到配置不同的同名服务时会停止并提示检查。
+
+**其他客户端**　打开 `%LOCALAPPDATA%\SeaPowerSkynet`，把 `mcp.json` 中的 `seapower` 条目合并到客户端的 MCP 配置中。目录中也提供了 `codex.toml` 配置片段。若客户端支持技能，可将 `app\commander` 复制到其技能目录，命名为 `seapower-tactical-play`。如需在游戏内聊天，请另外参阅[通联配置指南](bridge/doc/DEPLOY.md)。
+
+接入后新建一个对话，先试试这句话。
+
+> 用 sp_ping 检查海权的连接，告诉我游戏版本以及当前是否已进入任务。只读取信息，不下达任何游戏指令。
+
+桥接插件可以改变游戏状态。请将 `127.0.0.1:19080` 限于本机使用，只接入信任的客户端，交出控制权前先存档。安装程序不会自动开局、开启全图可见、修改 Steam 设置或登录 AI 账号。
+
+## 可选功能 · 无窗口实验室
+
+保持 Steam 运行。需要 **PowerShell 7.4 或更新版本**、支持 Direct3D 11 的显卡，以及足够再复制一份游戏的磁盘空间，实测约 19 GiB。双击 **`Setup-Headless.bat`**，程序会下载并校验 BepInEx 5.4.23.6，将游戏复制到 `%LOCALAPPDATA%\SeaPowerSkynet\lab`，使用独立的 `SeaPwrLab` 配置。正式游戏桥接目录里的私人数据不会被复制。重复运行时会复用校验一致的实验室。
+
+用 PowerShell 7 运行下面的命令，让教程场景推进五秒。
+
+```powershell
+$sky = Join-Path $env:LOCALAPPDATA 'SeaPowerSkynet'
+& "$sky\app\headless\Invoke-HeadlessSmoke.ps1" -LabDirectory "$sky\lab" -Mission 'original/missions/Tutorials/Officer_Training_1.ini' -Seconds 5 -Speed 3
+```
+
+输出中的 `advanced_seconds` 表示实际推进的模拟时间，`target_reached` 表示达到目标。每轮日志位于 `lab\runs`。进行[战役批量对比](commander/references/campaign-batches.md)时，需要有效的起始存档，并显式指定 `-RevealAll`。常规安装和上面的教程测试均不会开启全图可见。无窗口模式仍会使用显卡，同一个 Windows 用户一次运行一个实验室会话。
+
+## 路径、升级与卸载
+
+| 情况 | 处理方法 |
+| --- | --- |
+| 找不到 Steam 游戏 | 在 PowerShell 中执行 `.\Install.bat -GameDirectory "D:\SteamLibrary\steamapps\common\Sea Power"`，换成真实的游戏路径，避免使用目录联接。 |
+| 更新版本 | 退出游戏和使用桥接的客户端，解压新版，重新运行 `Install.bat`。自定义设置、角色说明、头像和翻译会保留。被替换的文件备份在 `%LOCALAPPDATA%\SeaPowerSkynet\backups`。 |
+| 排查连接 | 模组目录为 `Sea Power_Data\StreamingAssets\dsh-spmcp`。可查看 `BepInEx\Keel-report.txt` 或 `BepInEx\LogOutput.log`。`Check.bat` 返回 0 表示在线且版本匹配，2 表示离线或依赖不全，1 表示出错。 |
+| 卸载 | 退出游戏，运行 `Uninstall.bat`。程序会还原被替换的原文件，并保留手动改过的文件、备份、独立 Python 和实验室。客户端配置和技能需单独处理。Codex 可用 `codex mcp remove seapower` 移除服务。清理剩余目录前请保存需要的实验结果。 |
+
+## 开发与来源
+
+本仓库保留了三个原项目的提交历史。详见[来源与许可](CREDITS.md)和[编译测试说明](tools/README.md)。GitHub 自动生成的源码包不含 Python 压缩包。使用源码安装时，程序会寻找 PATH 中的 Python 3.11 或更新版本，缺少时再下载并校验独立运行环境。
+
+这是非官方玩家项目。请使用自己拥有的正版游戏，发行包不含 Steam 游戏文件。

@@ -1,0 +1,6 @@
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.dll binary
+*.png binary
+payload/*.build -text whitespace=cr-at-eol
+payload/SHA256SUMS -text whitespace=cr-at-eol

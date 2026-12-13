@@ -19,7 +19,7 @@ class CampaignLauncherTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         repo = Path(__file__).resolve().parents[1]
-        for name in ("Invoke-CampaignBatch.ps1", "campaign_results.py"):
+        for name in ("Invoke-CampaignBatch.ps1", "Resolve-HeadlessPython.ps1", "campaign_results.py"):
             shutil.copyfile(repo / name, self.root / name)
         self.start = self.root / "campaign start.ini"
         self.start.write_text(f"[File]\nBase={BASE}\n", encoding="utf-8")

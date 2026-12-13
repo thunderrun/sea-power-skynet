@@ -1,5 +1,7 @@
 # seapower-tactical-play
 
+[Skynet installation](../README.md) · [简体中文安装指南](../README.zh-CN.md) · [Bundled bridge](https://github.com/thunderrun/sea-power-skynet/tree/main/bridge)
+
 AI agent skill, tactical doctrine, API operational notes, and Python helper scripts for playing **Sea Power: Naval Combat in the Missile Age** continuously via the [`dsh-seapower-mcp`](https://github.com/BelisariusDora/dsh-seapower-mcp) HTTP bridge (`http://127.0.0.1:19080`).
 
 Distilled from live Falklands 1982 campaign victories (*UK03: Carriers at War*, *UK04: Raid on Goose Green*, and *UK04A: The Deseado Trap*).

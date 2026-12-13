@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $RevealAll) { throw 'This campaign client uses full game information. Pass -RevealAll to opt in.' }
 if (-not $IsWindows) { throw 'The runner requires Windows x64.' }
-Get-Command python -ErrorAction Stop | Out-Null
+$python = & (Join-Path $PSScriptRoot 'Resolve-HeadlessPython.ps1')
 $campaignClient = (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'campaign.py')).FullName
 $source = Get-Item -LiteralPath $Start
 if ($source.PSIsContainer) { throw 'Pass a UK campaign save or campaign sidecar as -Start.' }
@@ -35,7 +35,7 @@ if ([IO.File]::Exists($campaignManifest)) {
 } elseif ([IO.Directory]::Exists($destination) -and (Get-ChildItem -LiteralPath $destination -Force | Select-Object -First 1)) {
     throw 'Choose a new or empty output directory, or resume a batch with its manifest.'
 }
-& python (Join-Path $PSScriptRoot 'campaign_results.py') $source.FullName --index $Through | Out-Null
+& $python (Join-Path $PSScriptRoot 'campaign_results.py') $source.FullName --index $Through | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The starting campaign save failed validation.' }
 
 $campaignArguments = @($source.FullName, $destination, '--attempts', $Attempts, '--through', $Through, '--reveal-all')
@@ -45,7 +45,7 @@ $onReady = {
     $launch = Join-Path $session.run_dir 'launch.json'
     $progressFile = Join-Path $session.run_dir 'campaign.log'
     Write-Host "Campaign log $progressFile"
-    & python -u $campaignClient $launch @campaignArguments | Tee-Object -LiteralPath $progressFile | Out-Host
+    & $python -u $campaignClient $launch @campaignArguments | Tee-Object -LiteralPath $progressFile | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "Campaign client exited with code $LASTEXITCODE. Check $campaignManifest and $launch"
     }

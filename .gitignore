@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+/bridge/build/
+/dist/
+/runtime/
+/lab/
+*.token
+*.pdb
+*.log
+*.user
+*.bak

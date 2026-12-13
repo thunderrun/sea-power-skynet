@@ -38,7 +38,7 @@ if (-not [IO.File]::Exists($appIdFile) -or [IO.File]::ReadAllText($appIdFile).Tr
 }
 $plugin = Join-Path $stage 'BepInEx/plugins/SeaPower.Headless.dll'
 if ((Get-FileHash -LiteralPath $plugin).Hash -ine $marker.controller_sha256) { throw 'The staged controller differs from the initialization receipt.' }
-if (-not $OnReady) { Get-Command python -ErrorAction Stop | Out-Null }
+if (-not $OnReady) { $python = & (Join-Path $PSScriptRoot 'Resolve-HeadlessPython.ps1') }
 
 # All copies use the same private Unity profile. Serialize launches for this user.
 $lockDir = [IO.Directory]::CreateDirectory((Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'SeaPowerHeadless'))
@@ -89,7 +89,7 @@ try {
     } else {
         $clientArgs = @($mailbox, $id, '--load', '--seconds', $Seconds, '--speed', $Speed, '--journal', $session.journal)
         if ($AcknowledgeMessages) { $clientArgs += '--ack-messages' }
-        & python (Join-Path $PSScriptRoot 'runner.py') @clientArgs | Out-Host
+        & $python (Join-Path $PSScriptRoot 'runner.py') @clientArgs | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "The scenario client failed with exit code $LASTEXITCODE. See $run" }
     }
     $session

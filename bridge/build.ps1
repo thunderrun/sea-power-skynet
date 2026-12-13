@@ -4,6 +4,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\spmcp_v2\build.ps1 -Deploy
 param(
     [switch]$Deploy,
+    # Skip debug metadata and local PDB paths in distribution builds.
+    [switch]$Release,
     # Optional DLL path. The PDB and build stamp are written next to it.
     [string]$Out = '',
     # Optional Sea Power game directory (defaults to two levels above this script).
@@ -117,7 +119,7 @@ $cscArgs = @(
     '/codepage:65001',
     '/warn:1',
     '/langversion:5',
-    '/debug:pdbonly',
+    $(if ($Release) { '/debug-' } else { '/debug:pdbonly' }),
     "/out:$outDll"
 )
 foreach ($r in $refs) { $cscArgs += "/r:$r" }

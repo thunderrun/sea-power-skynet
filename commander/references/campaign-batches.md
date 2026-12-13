@@ -4,13 +4,16 @@ Use this mode only for an explicit full-information request. The ordinary player
 
 ## Check the installation
 
-Use the [headless runner](https://github.com/thunderrun/sea-power-headless-runner) and a [compatible campaign bridge](https://github.com/thunderrun/dsh-seapower-mcp/tree/cb7d30c201c924b646b86498c8df86fc335bbd35). The launcher needs the bridge DLL inside the clone. Use PowerShell 7.4 or later and start Steam first. Run from the runner checkout.
+From the [Skynet release](https://github.com/thunderrun/sea-power-skynet/releases/latest), run Install.bat and Setup-Headless.bat. Both plugins ship together. Use PowerShell 7.4 or later and start Steam first. These commands assume the default installation, a valid campaign starting file and a fresh output folder.
 
 ```powershell
-$lab = Join-Path $env:LOCALAPPDATA 'SeaPowerHeadlessLab'
+$sky = Join-Path $env:LOCALAPPDATA 'SeaPowerSkynet'
+Set-Location -LiteralPath (Join-Path $sky 'app\headless')
+$python = & .\Resolve-HeadlessPython.ps1
+$lab = Join-Path $sky 'lab'
 $start = Join-Path $HOME 'Documents\UK campaign start.sav'
 $output = Join-Path $lab 'uk-batch'
-python .\campaign_results.py $start --index 3
+& $python .\campaign_results.py $start --index 3
 .\Invoke-CampaignBatch.ps1 -LabDirectory $lab -Start $start -OutputDirectory $output `
     -Through 3 -Attempts 2 -StopOnPerfect -RevealAll
 ```
@@ -23,13 +26,13 @@ Choose the existing lab and the actual starting file. A clean UK01 checkpoint ha
 - Use the game's debrief, new named campaign save and recorded SHA-256. The manifest lists the candidate, its parent and the selected result. The runner ranks eligible outcomes before losses and score. UK01 and UK05 can advance on defeat. Report that outcome explicitly.
 - The runner keeps the best result tried at each stage. To give the last stage more attempts, run `python -c "import batch, sys; batch.reopen_last(sys.argv[1])" $output` before playing later missions. Increase the total attempt count when resuming. Use a separate batch directory for a different earlier branch.
 - Simulated clock speed can fall below the requested rate. Check the native mission clock and pauses before diagnosing a hang. A single `Victory` value can appear long before the result dialog. UK01 kept running another simulated hour.
-- Use `python .\campaign_results.py (Join-Path $output 'best.sav')` to confirm the final result, including `full_campaign`. Verify a winning debrief at 25 and completion of 26, 27 and 28. In a live run, `UK08Completed` was set after UK07. Both `TaskForceModeCampaignCompleted` and `TaskForceModeCampaignVictoryAcknowledged` were true after UK08 with two closing events still pending.
+- Use `& $python .\campaign_results.py (Join-Path $output 'best.sav')` to confirm the final result, including `full_campaign`. Verify a winning debrief at 25 and completion of 26, 27 and 28. In a live run, `UK08Completed` was set after UK07. Both `TaskForceModeCampaignCompleted` and `TaskForceModeCampaignVictoryAcknowledged` were true after UK08 with two closing events still pending.
 - Compare native ship, aircraft and helicopter losses with the separate allied and amphibious flags. Missing data is unknown. Distinguish a surviving damaged ship from a loss. Use a unique name if exporting a selected save to the player's profile.
 
 ## Verify the end of a run
 
 ```powershell
-python .\campaign_report.py (Join-Path $output 'manifest.json') --output (Join-Path $output 'report.md')
+& $python .\campaign_report.py (Join-Path $output 'manifest.json') --output (Join-Path $output 'report.md')
 ```
 
 The report checks the selected checkpoints against the recorded hashes. Sum the quantities on destroyed rows. The commander's total can count several lost units as one row. Check allied losses separately and avoid adding overlapping flags. A failed mission can leave the native debrief empty. Keep that attempt in the manifest and describe the observed in-game result separately.
