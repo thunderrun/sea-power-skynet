@@ -13,6 +13,14 @@ import mcp_server
 
 
 class ReadOnlyTelemetryTests(unittest.TestCase):
+    def test_airborne_get_preserves_nullable_flight_flags(self):
+        rows = [{"isInFlight": value} for value in (False, True, None)]
+        reply = {"ok": True, "data": {"count": len(rows), "aircraft": rows}}
+        with mock.patch.object(mcp_server, "call", return_value=reply) as bridge:
+            result = mcp_server.TOOLS_BY_NAME["sp_airborne"]["handler"]({"unit_id": 42})
+            bridge.assert_called_once_with("GET", "/units/42/airborne", None)
+            self.assertEqual([row["isInFlight"] for row in result["data"]["aircraft"]], [False, True, None])
+
     def test_towed_and_ecm_read_tools_dispatch_get_only(self):
         with mock.patch.object(mcp_server, "call", return_value={"ok": True, "data": {}}) as m_call:
             mcp_server.TOOLS_BY_NAME["sp_towed_sonar_state"]["handler"]({"unit_id": 42})

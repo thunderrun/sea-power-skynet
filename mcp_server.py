@@ -2097,9 +2097,8 @@ TOOLS = [
     {
         "name": "sp_airborne",
         "description": (
-            "Read-only: which aircraft this deck has actually put in the air. Reads "
-            "ObjectBase._childAircraft, the game's own list (FlightDeck.launchVehicle appends to it), "
-            "so it is an association rather than a guess. Poll this after sp_launch_aircraft."
+            "Read the deck's child aircraft. A listed aircraft can still be waiting for takeoff. "
+            "Each row's isInFlight reports the native flight flag, or null for destroyed or unreadable entries. "
             "A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Treat this as a candidate implementation, not as proof that foreign state cannot be read - the reveal_foreign.on switch is development diagnostics only, never a product feature or an acceptance criterion. Do not report a redacted answer as an empty or broken one."
         ),
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},

@@ -4845,7 +4845,12 @@ private static bool IsRefused(JToken result)
             e["clrType"] = a.GetType().Name;
             e["isAircraft"] = a is SeaPower.Aircraft;
             e["isHelicopter"] = a is SeaPower.Helicopter;
-            e["destroyed"] = SafeFlag(a, "destroyed");
+            // The deck registers a child before takeoff. Destroyed children
+            // can remain in the list with stale flight flags.
+            object destroyed = Member(a, "IsDestroyed");
+            e["destroyed"] = destroyed is bool && (bool)destroyed;
+            object inFlight = destroyed is bool && !(bool)destroyed ? Member(a, "_isInFlight") : null;
+            e["isInFlight"] = inFlight is bool ? new JValue((bool)inFlight) : JValue.CreateNull();
             e["altitude"] = SafeNum(Rx(a, "Altitude"));
             e["desiredAltitude"] = SafeNum(Rx(a, "DesiredAltitude"));
             e["speedKts"] = SafeNum(Rx(a, "Velocity"));
@@ -4875,17 +4880,16 @@ private static bool IsRefused(JToken result)
 
             System.Collections.IEnumerable list = ChildAircraft(u);
             JArray arr = new JArray();
-            int n = 0;
             if (list != null)
             {
-                foreach (object a in list)
+                foreach (object item in list)
                 {
-                    if (a == null) continue;
-                    arr.Add(AircraftJson(a as ObjectBase));
-                    n++;
+                    // Use Unity's null check after the cast to skip released objects.
+                    ObjectBase child = item as ObjectBase;
+                    if (child != null) arr.Add(AircraftJson(child));
                 }
             }
-            o["count"] = n;
+            o["count"] = arr.Count;
             o["aircraft"] = arr;
             if (deck == null)
                 o["reason"] = "_obp._flightDeck is null - this unit cannot hold aircraft";
