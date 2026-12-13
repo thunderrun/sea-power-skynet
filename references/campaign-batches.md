@@ -4,7 +4,7 @@ Use this mode only for an explicit full-information request. The ordinary player
 
 ## Check the installation
 
-Use the [headless runner](https://github.com/thunderrun/sea-power-headless-runner) and a [compatible campaign bridge](https://github.com/thunderrun/dsh-seapower-mcp/tree/bb505bafda9e8e40a8fcf7ce47ffa94ac79bdd1b). The launcher needs the bridge DLL inside the clone. Use PowerShell 7.4 or later and start Steam first. Run from the runner checkout.
+Use the [headless runner](https://github.com/thunderrun/sea-power-headless-runner) and a [compatible campaign bridge](https://github.com/thunderrun/dsh-seapower-mcp/tree/cb7d30c201c924b646b86498c8df86fc335bbd35). The launcher needs the bridge DLL inside the clone. Use PowerShell 7.4 or later and start Steam first. Run from the runner checkout.
 
 ```powershell
 $lab = Join-Path $env:LOCALAPPDATA 'SeaPowerHeadlessLab'
@@ -34,6 +34,8 @@ python .\campaign_report.py (Join-Path $output 'manifest.json') --output (Join-P
 
 The report checks the selected checkpoints against the recorded hashes. Sum the quantities on destroyed rows. The commander's total can count several lost units as one row. Check allied losses separately and avoid adding overlapping flags. A failed mission can leave the native debrief empty. Keep that attempt in the manifest and describe the observed in-game result separately.
 
+- For UK05, verify that the fixed slot matches the ship selected for the trial. The Wessex can appear in `airborne.aircraft` before takeoff. Require a live child of that ship with `isInFlight=true` on the updated bridge. Treat a submitted launch or a deck reservation as pending.
+- Verify the mission clock shows `DestroySanLuis` complete before the transit starts. Check `UK_SanLuisSunk` and `UK05SoundCleared` in a new campaign save after a winning debrief. During a mission, the campaign sidecar can still contain the starting values. Report whether a checkpoint was reloaded or the attempt ran uninterrupted.
 - UK06 and UK07 have one cumulative amphibious loss counter. The debrief can include losses that appeared after the last live poll. A fourth loss ended UK07 in testing. Compare alternate UK06 saves using separate output directories if protecting more transports cost several task-force ships.
 - For UK07, unassigned reserves can fill the grouped deployment zone. Check the exact membership after writing. For UK08, inspect both fixed stations and the separate group. Some objective groups appear sequentially after the mission starts.
 - If `radioForcesNormalTime` is true, wait for the radio sequence to release the clock. A falling compression value alone does not indicate that the game is stuck. Use `missionSeconds` to check progress and discard cached unit IDs after each reload.
