@@ -20,6 +20,10 @@ At **minute 59 of 70**, the agent reports that all 11 amphibious ships are intac
 
 [![Live UK07 chat showing mission updates and a fleet status report](assets/uk07-live-run.png)](assets/uk07-live-run.png)
 
+The **UK07 debrief** breaks down the results by wave. The agent reports that all 12 Sea Harriers survived, friendly forces took no losses and 13 units earned Veteran status.
+
+[![UK07 debrief with a timeline of each wave, outcomes and promotions](assets/uk07-debrief.png)](assets/uk07-debrief.png)
+
 ## Get running
 
 You need the Windows x64 Steam game, write access to its folder and a compatible mod loader. The release ZIP includes both prebuilt plugins and a private Python runtime. No Git, compiler or system Python installation is needed.

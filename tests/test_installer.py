@@ -57,7 +57,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(Path(mcp["args"][-1]), self.mod / "mcp_server.py")
         self.assertTrue((self.home / "app/commander/SKILL.md").is_file())
         self.assertTrue((self.home / "app/headless/Resolve-HeadlessPython.ps1").is_file())
-        for asset in ("assets/skynet-banner.png", "assets/uk07-live-run.png"):
+        for asset in ("assets/skynet-banner.png", "assets/uk07-live-run.png", "assets/uk07-debrief.png"):
             self.assertEqual((self.home / "app" / asset).read_bytes(), (ROOT / asset).read_bytes())
             for guide in ("README.md", "README.zh-CN.md"):
                 self.assertIn(f"]({asset})", (self.home / "app" / guide).read_text("utf-8"))
