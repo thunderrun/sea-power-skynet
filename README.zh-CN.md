@@ -14,6 +14,12 @@ Skynet 让 Codex 等支持 MCP 的 AI 客户端接入《Sea Power: Naval Combat 
 | [Commander 指挥技能](commander/) | 给 AI 使用的 `seapower-tactical-play` 技能、参考资料和 Python 辅助脚本。 |
 | [Headless 无窗口运行器](headless/) | 使用独立的游戏配置，支持重复运行、记录模拟时间和生成战役报告。 |
 
+## 实战示例 · UK07
+
+UK07 任务全长 70 分钟。**第 59 分钟**，AI 报告 11 艘两栖舰全部完好，己方无一被击中，随后恢复 5 倍速，继续监看最后 11 分钟。
+
+[![UK07 任务进行中的聊天截图，展示 AI 实时更新任务进度和舰队状态](assets/uk07-live-run.png)](assets/uk07-live-run.png)
+
 ## 安装与首次启动
 
 需要 Windows x64、Steam 版游戏、游戏目录写入权限，以及兼容的模组加载器。安装包内含编译好的两个插件和独立的 Python 运行环境，无需另装 Git、编译器或系统版 Python。

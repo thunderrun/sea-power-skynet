@@ -14,6 +14,12 @@ Skynet connects an MCP client such as Codex to *Sea Power: Naval Combat in the M
 | [Commander](commander/) | The `seapower-tactical-play` skill, references and Python helpers for your agent. |
 | [Headless runner](headless/) | A separate game profile, repeatable runs, simulation logs and campaign reports. |
 
+## Skynet in action · UK07
+
+At **minute 59 of 70**, the agent reports that all 11 amphibious ships are intact and no friendly units have been hit. It then switches back to 5× speed for the remaining 11 minutes.
+
+[![Live UK07 chat showing mission updates and a fleet status report](assets/uk07-live-run.png)](assets/uk07-live-run.png)
+
 ## Get running
 
 You need the Windows x64 Steam game, write access to its folder and a compatible mod loader. The release ZIP includes both prebuilt plugins and a private Python runtime. No Git, compiler or system Python installation is needed.
