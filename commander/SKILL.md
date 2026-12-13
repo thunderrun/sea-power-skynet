@@ -1,0 +1,123 @@
+---
+name: seapower-tactical-play
+description: >-
+  Play and monitor Sea Power missions and linear campaigns through the local
+  dsh-seapower-mcp HTTP bridge. Use for deployment, live play, debriefs,
+  campaign saves and isolated headless replay comparisons.
+---
+
+# Sea Power Tactical Play Commander
+
+Play *Sea Power* through the local HTTP bridge (`http://127.0.0.1:19080`). Use the player's view by default. The Python helpers in this skill always use that view. For explicitly requested reveal-all trials, use the [isolated campaign workflow](#isolated-campaign-batches).
+
+## Core Operating Rules
+
+1. **Strict Fog-of-War Fairness & Engagement Discipline**:
+   - Read own units (`mine == true`) from `GET /units` and foreign contacts strictly from `GET /tracks` (player plotting table). Exclude Player, Friendly and Neutral tracks. If a friendly classification in the event log conflicts with a bridge label, protect the contact and investigate the discrepancy.
+   - During player-view runs, never inspect or act on enemy ground truth (`mine == false`) from `GET /units`.
+   - **Fast-Closing Unidentified Air/Missile Contacts — SHOOT IMMEDIATELY**: If an unidentified air or missile contact is closing fast on friendly ships (e.g., `closing > 180 kts` within `55 nm`, or `speed > 320 kts` within `40 nm`, or inbound on a known anti-ship strike corridor), do **NOT** wait for visual ID — drop to `x1` and immediately engage with CAP and SAM ships using `allow_unknown: true` so missile carriers (e.g., Super Etendards with Exocets) are shot down *before* launch range!
+   - **Surface & Subsurface Contacts — CLASSIFY FIRST**: Always visually identify (`POST /units/{id}/identify`) or sonar-classify unidentified surface ships and underwater contacts before attacking so neutral freighters/trawlers and whales (`bio_fin_whale`) are never fired on.
+   - **Land Targets Around Known Enemy Bases**: Do not risk aircraft doing low-altitude visual ID passes over AAA batteries — bomb known military emplacements around an enemy base directly using appropriate ordnance (`SEAD` cluster bombs / `StrikeLowAlt` retarded bombs).
+2. **Continuous Unpaused Play, Speed Control & Terminal Defense Safety**:
+   - Respect the user's requested speed ceiling using **only exact discrete Sea Power steps** (`1, 2, 5, 10, 20, 50, 100`) — non-standard numbers like `15` are ignored and stay at `x1`.
+   - Restore `x1` when a monitor exits during active play. Preserve manual pauses and leave choices, victory messages and debriefs untouched. Sending compression alone can resume a paused game.
+   - Always drop to `x1` during active dogfights, SAM envelopes, missile/torpedo defense, and final strike ingress/release.
+   - **NEVER call `ceasefire` on SAM ships while hostile missiles are inbound**: Calling `ceasefire` before re-issuing `engage` interrupts active terminal point defense (Sea Wolf/Sea Dart). Leave SAM ships `Weapons Free` and use `engage` with `"append": true`.
+   - **Watch Exact Quantity Field Names**: `engage` uses `"salvo"`, `attack`/`fire` use `"shots"`, `sonobuoy` uses `"count"`, and `launch` uses `"launch_count"` — mixing `"shots"` into `engage` fails with HTTP 400 and costs lethal SAM firing time!
+   - **Verify Damage Honestly**: Never assume a vanished missile track was intercepted — check `GET /mission/events` (deduplicated by `(time, text)` or `seq`, **never** `index > last`) AND own-ship `damagePercent`, `fireCount`, `floodingPercent`, `isSinking`, `immobile`, and `orderText` (`"Drifting"`).
+   - Auto-acknowledge informational popups during ordinary play with `POST /mission/popups/ack {"action": "auto"}`. Stop for player choices, result messages and debriefs.
+3. **Verify Every Order & Objective Ordering**:
+   - Verify `GET /ping` returns `build.staleDll == false`. Record the starting ship roster and damage. Refresh IDs and the roster after a load, a change in `worldGeneration`, or a reset of `missionSeconds`.
+   - Recheck a missing ship at `GET /units/{id}` using its previously recorded own ID. Report confirmed losses separately from unresolved disappearances. A missing ship has no current health reading. Aircraft can disappear normally on landing.
+   - Read **all** main and optional objectives at mission start! Whenever an optional objective specifies *"before completing X"* (e.g., UK04 sinking blockade runners and destroying the observation post before completing the Goose Green gun strike), strictly complete the optional objectives first so the main objective does not end the mission prematurely.
+   - Remember that `POST /units/{id}/move` appends waypoints; call `POST /units/{id}/waypointClear {}` first whenever redirecting ships or aircraft immediately.
+
+## Linear-Campaign Setup via Bridge
+When starting from the `linear-campaign` screen (or loading a campaign `.sav`):
+1. `POST /campaign/load {"path": "UK04.sav"}` — load a campaign save from `Saves/campaigns`.
+2. `GET /campaign/deployment` — inspect missions, deployment zone requirements/limits (`Ships: 0–3`, `2–2`, etc.), ship damage/conditions, and starting airborne slots.
+3. Save the initial campaign under a unique name before editing. Use `POST /campaign/deploy` with an `assignments` map and leave `clear_first` off for incremental changes. Check `verified`, read the zone rosters back and confirm `canPlay`. Replacement stations have individual IDs even when the requested zone is `__replacement_screen`.
+4. `POST /campaign/airborne {"mode": "auto"}` (or explicit `assignments`) — fill Starting Airborne Flights (e.g., `CAP 2/2`) from deployed carriers/airbases.
+5. `POST /campaign/save {"name": "UK04_deployed"}` (optional backup) -> `POST /campaign/play {}` to launch the mission.
+
+## Standard Mission Execution Workflow
+
+### Phase 0 — Startup & Force Picture
+1. Run the zero-cheat sitrep and carrier deck check:
+   - [sp_ops.py](./scripts/sp_ops.py):
+     ```bash
+     python skills/seapower-tactical-play/scripts/sp_ops.py status
+     python skills/seapower-tactical-play/scripts/sp_ops.py decks
+     ```
+2. Set own surface combatants to `weapon_status: "free"` (`formation: true`) and enable air-search radars on AAW pickets/escorts.
+3. Keep high-value units (flagship/carriers) protected by inner-ring point-defense escorts and a forward AAW SAM picket (30–50 nm toward the threat axis) if available.
+
+### Phase 1 — Air Superiority First
+Defeat incoming enemy strike and fighter waves **before** launching vulnerable bombing packages:
+- Launch CAP fighters (`AirToAir`), immediately set `weapon_status: "free"`, `radar: true`, and `10,000–12,000 ft`.
+- Never commit fighters outnumbered head-on into longer-range BVR enemies; pull bandits into friendly SAM envelopes and engage with numerical superiority.
+- Use `POST /units/{id}/engage {"track_id": T, "allow_unknown": true}` immediately on fast-closing unknown air/missile threats, and `POST /units/{id}/identify {"track_id": T}` on slow/distant unknown air contacts outside weapon-release range.
+- Immediately recall Winchester fighters (`weapon_status: "tight"` -> `ceasefire` -> `rtb` -> `altitude: 15000`–`35000`) so they never chase fleeing aircraft into Bingo Fuel.
+- Monitor between decisions with [sp_tactical_watch.py](./scripts/sp_tactical_watch.py):
+  ```bash
+  python skills/seapower-tactical-play/scripts/sp_tactical_watch.py 45 --speed 2 --auto-cap --auto-shoot-fast-closers
+  ```
+
+### Phase 2 — High-Altitude Standoff Reconnaissance
+- Search suspected enemy surface axes at `25,000–30,000 ft` for maximum radar horizon.
+- **Hard Standoff Floor**: Stay **> 50–55 nm** from suspected long-range SAM escorts (e.g., Type 42 Sea Dart) at high altitude, and keep aircraft well clear of land-based SAM sites.
+- Recall recon flights early at `35,000 ft` Mach 0.8 cruise once enemy surface coordinates are fixed.
+
+### Phase 3 — One Massed Hi-Lo-Hi Stealth Strike Wave
+Use [sp_strike_wave.py](./scripts/sp_strike_wave.py) to run a single saturated strike wave rather than piecemeal attacks:
+1. **Close the Range**: Steam the carrier group toward the target axis (`waypointClear` + `move` + `telegraph: 5`) during launch prep and transit to shorten round-trip bomber distance.
+2. **Launch Together & Configure EMCON Stealth**: Queue all available strike aircraft together (`POST /units/{carrier}/launch {"aircraft": "...", "loadout": "Strike", "launch_count": 2}`). On takeoff, configure `Tight`, `Radar OFF`, and `35,000–38,000 ft` (roughly half sea-level fuel burn):
+   ```bash
+   python skills/seapower-tactical-play/scripts/sp_strike_wave.py config --units 3030,3089,3036,3128 --lat -48.95 --lon -60.10 --alt 38000
+   ```
+3. **Fuel-Safe Synchronization**: Never sprint trailing bombers at max throttle (`540+ kts` causes Bingo Fuel aborts after external tanks drop). Hold early flights at `380–400 kts` and let trailing flights catch up at cruise (`~459 kts`) or rally briefly at `55–65 nm` standoff:
+   ```bash
+   python skills/seapower-tactical-play/scripts/sp_strike_wave.py sync --leaders 4985,4991,5090,5176 --slow 380 --fast 459
+   ```
+4. **Steep Dive Outside SAM Horizon**: Once bunched within `~6 nm` at `55–60 nm` from target (refreshing tracks via a brief high-alt standoff radar ping if needed), kill radars and execute a steep `360 kt` dive to **`100 ft`** so all bombers are wave-skimming before crossing `45 nm`:
+   ```bash
+   python skills/seapower-tactical-play/scripts/sp_strike_wave.py dive --leaders 4985,4991,5090,5176 --lat -48.35 --lon -61.23 --alt 100 --dash-speed 520 --attack-range 20
+   ```
+5. **Simultaneous Drop & Safe Egress (at `x1`)**:
+   - Turn 1–2 lead radars ON at `~18 nm`, wait for `side == "Enemy"` VID, then issue simultaneous `POST /units/{id}/engage {"track_id": T, "ammo": "<bomb>", "salvo": 3}` splitting mass across the primary target (e.g., 4–5 bombers on carrier) and escorts (2 bombers each).
+   - **Never auto-RTB or climb prematurely**: Verify bombs are actually expended in `GET /units/{id}/ammo` (`data["ammo"]`), stay low (`100–250 ft`) until `25+ nm` clear of surviving SAM ships, then climb to `35,000–38,000 ft` cruise RTB:
+     ```bash
+     python skills/seapower-tactical-play/scripts/sp_strike_wave.py rtb-clear --units 4985,5042,5079 --alt 38000 --speed 459
+     ```
+
+### Phase 3B — Standoff Helicopter ASW & Solo-Ship Littoral Transit (Optional SSK Hunting)
+When a destroyer/frigate must transit a submarine-threatened chokepoint:
+1. **Pick the Right ASW Aviation Platform**: Prefer a ship with an **active-sonobuoy + dipping-sonar helicopter** (e.g., *HMS Glamorgan* + **Wessex HAS.3**) over a ship with blind Lynx HAS.2 helicopters when hunting quiet diesel-electric submarines (`Type 209`) that outrange hull sonar with wire-guided torpedoes.
+2. **Hold the Ship Outside Torpedo Range**: Keep the surface ship `15–20+ nm` clear of suspected SSK narrows at low quiet speed (`2–6 kts`) while the helicopter hunts; use `POST /units/{ship}/attack` (not `engage`) for Exocet/gun strikes on enemy shipping so the ship stays strictly on mine-clear waypoints.
+3. **Unmask Aft SAM Launchers Early**: For aft-mounted SAM ships (e.g., County-class `GWS-1` Sea Slug, `6–18 nm`), pre-turn broadside (`~90°` off the threat axis) at `22–25 kts` before inbound aircraft reach `18 nm` and engage immediately with `salvo: 2, allow_unknown: true`.
+4. **Sonobuoy + Dipping Sonar Kill Loop**: Route the helicopter clear of coastal 35 mm AAA, drop active `usn_ssq-47` buoys with `"strategy": "direct"` across the narrows, and call `POST /units/{helo}/dip_sonar {"lat": ..., "lon": ..., "clear_existing": true}`. Engage **live `fresh: true`** submarine fixes from **`0.8–2.0 nm`** at `~200 ft` (`salvo: 2`, `allow_unknown: true`) to avoid `Target too close` circling. If the first drop misses, lay fresh active buoys over the classified contact and cycle the helicopter back to rearm (~15–20 min deck servicing).
+
+### Phase 4 — Recovery & Objective Completion
+- Recover airborne aircraft safely before steaming far away.
+- Verify exact coordinates and radius of any withdrawal/exit zone so the flagship sails straight into the zone center (`waypointClear` + `move` + `telegraph: 5`).
+- Treat `missionStatus=Victory` alone as provisional. In UK01 the game can award victory while the optional Santa Fe search still has an hour of simulation time left. If the clock is running and no dialog is open, continue toward remaining objectives. Preserve manual pauses.
+- Inspect `GET /mission` and `GET /mission/popups` together. For a result choice, record objectives, score and losses. Read `actionMessage` and `secondaryActionMessage` and choose the labeled **Exit mission** action when ready. Button order can vary.
+- The choice opens the debrief. Once `debriefOpen=true`, record the final result even if `missionEnded=false`. Run `python scripts/sp_ops.py exit-debrief` from this skill's folder to leave it once. The command verifies the scene change. Check the new campaign autosave separately before advancing.
+- For UK06, follow the [San Carlos Water checklist](./references/uk06.md) to distinguish the score, flagship condition and campaign losses.
+
+## Isolated campaign batches
+
+Use the [campaign batch guide](./references/campaign-batches.md) for PowerShell commands, native event numbers, checkpoint comparisons and interrupted-run recovery.
+
+- Enable **reveal all units** only when the user requests it and only in a separate headless game copy. Verify the lab identity, run ID, process ID and mailbox before issuing commands. Keep saves, logs and monitor state apart from live play. Preserve native damage, losses, scoring, objectives and unlock rules.
+- Start each candidate from a copy of the same campaign checkpoint. Record the attempt number, parent checkpoint, native debrief and resulting save. Check eligibility, losses, penalties, victory grade and score. Campaign attempts use the normal game random state. Carry the selected save forward. Keep timeouts, standalone scenarios and incomplete trials separate from campaign wins.
+- For the original UK campaign, UK08 is `Mission25`. After its debrief, open the surrender, newspaper and final results events in order. Verify `IsComplete=True` in all four sections `[Mission25]` through `[Mission28]` of a fresh named campaign save. An unlocked event or a single victory flag is insufficient evidence of completion.
+
+## References & Helpers
+
+- **Bridge API Contract & Gotchas**: [references/bridge-api-notes.md](./references/bridge-api-notes.md) — exact payload schemas, waypoint/speed/altitude quirks, carrier/helicopter flight deck & ASW behavior, and PowerShell invocation rules.
+- **Naval Aviation & Fleet Tactics Playbook**: [references/tactics-playbook.md](./references/tactics-playbook.md) — battle-tested lessons from Falklands UK03 (*Carriers at War*, 65/65), UK04 (*Raid on Goose Green*, 100%), UK04A (*The Deseado Trap*, 100/100), and UK05 (*Falkland Sound*, 120/120 at 0% damage).
+- **Executable Scripts**:
+  - [scripts/sp_ops.py](./scripts/sp_ops.py) — player-view `status`, `decks`, `campaign`, informational popup `ack`, `watch` and explicit `exit-debrief`.
+  - [scripts/sp_tactical_watch.py](./scripts/sp_tactical_watch.py) — event-driven tactical watchdog with speed control, auto-drop to `x1` on threats, and optional auto-CAP setup.
+  - [scripts/sp_strike_wave.py](./scripts/sp_strike_wave.py) — coordinated hi-lo-hi EMCON stealth strike rally, dive, and safe Winchester RTB helper.
