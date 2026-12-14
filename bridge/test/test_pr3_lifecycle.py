@@ -264,8 +264,13 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
         self.assertIn("_campaignStateIniCache", src)
         self.assertIn("_campaignTempFilePath", src)
         self.assertIn("BuildStartingAirborneJson(vm, selectedEv, hasStateIni);", src)
-        # POST /campaign/deploy snapshots beforePlan and rolls back via SaveMissionShipPlan
+        # POST /campaign/deploy snapshots beforePlan, clears zones via unassign (not ResetMissionDeployment),
+        # accepts __reserve sentinel, and rolls back via SaveMissionShipPlan
         self.assertIn("Dictionary<string, string> beforePlan =", src)
+        self.assertIn('string.Equals(zRaw, "__reserve", StringComparison.OrdinalIgnoreCase)', src)
+        self.assertIn("List<string> effectiveUnassign = new List<string>();", src)
+        deploy_fn = src[src.index("internal static JObject Deploy("):src.index("internal static JObject Airborne(")]
+        self.assertNotIn('if (clearFirst)\n                    InvokeMethod(vm, "ResetMissionDeployment"', deploy_fn)
         self.assertIn('InvokeMethod(vm, "SaveMissionShipPlan", new object[] { selectedEv, after, beforePlan });', src)
         self.assertIn('o["rolledBack"] = rolledBack;', src)
         self.assertIn('o["partialWrite"] = !rolledBack;', src)

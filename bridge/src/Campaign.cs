@@ -516,7 +516,9 @@ namespace SeaPowerAgentBridge
                         string zRaw = ((string)prop.Value).Trim();
                         if (zRaw.Length > 0
                             && !string.Equals(zRaw, "none", StringComparison.OrdinalIgnoreCase)
-                            && !string.Equals(zRaw, "unassign", StringComparison.OrdinalIgnoreCase))
+                            && !string.Equals(zRaw, "unassign", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(zRaw, "__reserve", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(zRaw, "reserve", StringComparison.OrdinalIgnoreCase))
                         {
                             targetZone = ResolveZone(allZones, zRaw).Id;
                         }
@@ -627,12 +629,51 @@ namespace SeaPowerAgentBridge
             else
             {
                 beforePlan = ReadShipPlan(vm, true);
+
+                // Build effective unassignments: explicit unassignments plus, when clearFirst is
+                // set, every currently assigned ship that is not staying in the exact same zone.
+                // (Do NOT call ResetMissionDeployment here: it repopulates the mission's default
+                // automatic ships, which leaves zones full and triggers CANNOT DEPLOY HERE modals.)
+                HashSet<string> unassignSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                List<string> effectiveUnassign = new List<string>();
+                for (int i = 0; i < toUnassign.Count; i++)
+                {
+                    if (unassignSet.Add(toUnassign[i]))
+                        effectiveUnassign.Add(toUnassign[i]);
+                }
                 if (clearFirst)
-                    InvokeMethod(vm, "ResetMissionDeployment", new object[0]);
-                if (toUnassign.Count > 0)
-                    InvokeMethod(vm, "ChangeMissionShipPlan", new object[] { toUnassign, (bool?)false, null });
+                {
+                    foreach (KeyValuePair<string, string> kv in beforePlan)
+                    {
+                        if (string.IsNullOrEmpty(kv.Value)) continue;
+                        string wantedZone;
+                        bool keptInSameZone = desired.TryGetValue(kv.Key, out wantedZone)
+                            && !string.IsNullOrEmpty(wantedZone)
+                            && string.Equals(wantedZone, kv.Value, StringComparison.OrdinalIgnoreCase);
+                        if (!keptInSameZone && unassignSet.Add(kv.Key))
+                            effectiveUnassign.Add(kv.Key);
+                    }
+                }
+                if (effectiveUnassign.Count > 0)
+                    InvokeMethod(vm, "ChangeMissionShipPlan", new object[] { effectiveUnassign, (bool?)false, null });
+
                 foreach (KeyValuePair<string, List<string>> kv in byZone)
-                    InvokeMethod(vm, "ChangeMissionShipPlan", new object[] { kv.Value, (bool?)true, kv.Key });
+                {
+                    // Skip ships already occupying this exact zone so we don't trigger a spurious
+                    // capacity overflow modal when re-asserting an existing assignment.
+                    List<string> toMove = new List<string>();
+                    for (int i = 0; i < kv.Value.Count; i++)
+                    {
+                        string shipId = kv.Value[i];
+                        string prevZone;
+                        bool alreadyThere = !unassignSet.Contains(shipId)
+                            && beforePlan.TryGetValue(shipId, out prevZone)
+                            && string.Equals(prevZone, kv.Key, StringComparison.OrdinalIgnoreCase);
+                        if (!alreadyThere) toMove.Add(shipId);
+                    }
+                    if (toMove.Count > 0)
+                        InvokeMethod(vm, "ChangeMissionShipPlan", new object[] { toMove, (bool?)true, kv.Key });
+                }
             }
 
             TryRefreshAirborne(vm);
@@ -2085,10 +2126,10 @@ namespace SeaPowerAgentBridge
             }
             if (screenStations.Count == 0) return "the selected mission has no replacement screen stations";
 
-            // ResetMissionDeployment starts from the automatic plan. Use that same baseline
-            // without resetting the live roster or clearing saved positions on a refusal.
+            // clearFirst starts from an empty plan (not ResetMissionDeployment's automatic defaults)
+            // so caller-supplied assignments replace previous ships cleanly without overflowing zones.
             Dictionary<string, string> baseline = clearFirst
-                ? InvokeMethod(vm, "CreateAutomaticMissionShipPlan", new object[] { mission, false }) as Dictionary<string, string>
+                ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 : before;
             if (baseline == null) return "could not create the initial deployment plan";
             Dictionary<string, string> unchanged = new Dictionary<string, string>(baseline, StringComparer.OrdinalIgnoreCase);
