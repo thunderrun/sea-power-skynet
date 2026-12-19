@@ -15,6 +15,7 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - A track number alone does not establish allegiance. Keep friendly classifications from the player log. Older builds labeled allied UK06 transports and helicopters as Enemy. Treat conflicts as protected until resolved. The corrected bridge reports allied tracks as Friendly.
   - Passive bearing-only sonar contacts have `lat: null, lon: null`. Always guard distance functions against `None` before computing ranges!
   - Dead or cached land ghosts report `detectedTrackHasComponent: false` and `selfCached: true` on `GET /tracks` — filter those out when selecting live bombardment or strike targets (keep them only when inspecting historical plots).
+  - Unclassified air/missile tracks whose `SourcedProperty<string>` `Class.Value` is empty return `observedClass: null` (rather than raw `SeaPower.SourcedProperty`1[...]`).
 - **Own-Unit Damage, Fires, Flooding & Fuel (`GET /units` and `GET /units/{id}`)**:
   - Own units (`mine == true`) expose `integrityPercent`, `damagePercent`, `floodingPercent`, `fireCount`, `isSinking`, `immobile`, and `fuelPercent` on both `GET /units` and `GET /units/{id}`, plus full `damage` (`capsized`, `lastInflictedDamage`, `fires[]`, `systemsTotal`, `systemsDamaged`, `systemsDestroyed`, `damagedSystems[]`) and `fuel` (`currentFuelKg`, `maxFuelKg`, `enduranceSeconds`, `rangeKm`) objects on `GET /units/{id}`. (Foreign hulls keep all of these `null`.)
   - `fireCount` reports only **active** compartment fires (not pre-allocated compartment slot count). Always monitor `damagePercent > 0`, `fireCount > 0`, `floodingPercent > 0`, `isSinking`, `immobile`, and `orderText == "Drifting"` — never rely solely on `destroyed == true`, because a burning or crippled ship remains `destroyed: false` while afloat.
@@ -42,11 +43,12 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - `POST /units/{id}/speed {"knots": ..., "detach": true}`
   - Without `"clear": true`, `move`/`course` append behind existing waypoints (so the unit keeps following its old heading until that waypoint finishes). Without `"detach": true`, ordering a wingman fights `In Formation`.
 - **Standalone Detach & Formation Edits**:
-  - `POST /units/{id}/detach {}` (MCP: `sp_detach`) cleanly detaches a wingman or member from its formation so jets/ships act independently.
-  - `POST /formations/edit` supports `"action": "break" | "rejoin" | "swap_leader" | "move_station" | "set_spacing"` for deliberate formation restructuring.
+  - `POST /units/{id}/detach {}` (MCP: `sp_detach`) fully leaves the formation (`LeaveFormation` / `DetachUnit`, returning both `followingFormationAfter` and `inFormationAfter`) even if the unit already acts independently, lifting `MaxFormationSpeed` caps on leaders and wingmen.
+  - `POST /formations/edit` supports `"action": "break" | "rejoin" | "swap_leader" | "move_station" | "set_spacing"` (using `"unit_id"`) for deliberate formation restructuring.
   - `move`, `course`, and `speed` do **not** accept `"formation": true` (returns 400 `unknown_field`). Send formation-wide moves to the leader (`formationLeader: true`), or detach units individually first.
 - **Ship Speed & Torpedo Evasion Steering**:
   - `POST /units/{id}/telegraph {"telegraph": 5}` (notches `-1..5`) reliably commands Flank speed on ship formations.
+  - Frozen `PendingLaunchTask` (`Ready to Launch` helicopters) and active waypoints can cap surface ships at `Full` (`~20 kt`) even at `telegraph: 5`; clear them with `POST /units/{id}/abort {"all": true}` + `POST /units/{id}/waypointClear {}` + `POST /units/{id}/heading` + `telegraph: 5` + `speed` when true Flank speed is needed.
   - `POST /units/{id}/heading` sets rudder only and can be overridden by active mission waypoints during torpedo evasion. Always use `POST /units/{id}/waypointClear {}` + `POST /units/{id}/move` for immediate evasive turns.
   - Carriers/destroyers temporarily slow down (~6 kts) during `Performing Air Ops` (launch/recovery) and resume commanded speed afterward.
 

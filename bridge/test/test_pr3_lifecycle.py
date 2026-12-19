@@ -349,6 +349,27 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
             ],
         )
 
+    def test_namefield_sourced_property_and_full_detach_invariants(self):
+        api_src = (ROOT / "src" / "Api.cs").read_text(encoding="utf-8")
+        ext_src = (ROOT / "src" / "Extensions.cs").read_text(encoding="utf-8")
+
+        # Api.NameField unwraps SeaPower.SourcedProperty and returns null instead of leaking type names
+        nf_pos = api_src.index("internal static string NameField(object v)")
+        nf_block = api_src[nf_pos:nf_pos + 2200]
+        self.assertIn('tn.StartsWith("SeaPower.SourcedProperty")', nf_block)
+        self.assertIn('Member(cur, "<Value>k__BackingField")', nf_block)
+        self.assertIn("if (inner == null) return null;", nf_block)
+        self.assertIn('s.StartsWith("SeaPower.SourcedProperty")) return null;', nf_block)
+        self.assertNotIn("if (raw == null) raw = v;", nf_block)
+
+        # Extensions.DetachUnitIfInFormation detaches even when FollowingFormation is already false
+        dt_pos = ext_src.index("internal static bool DetachUnitIfInFormation(ObjectBase u)")
+        dt_block = ext_src[dt_pos:dt_pos + 1300]
+        self.assertNotIn("if (form == null || !wasFollowing) return false;", dt_block)
+        self.assertIn("if (form == null) return false;", dt_block)
+        self.assertIn("form.DetachUnit(u);", dt_block)
+        self.assertIn('o["inFormationAfter"] = u != null && u.Formation != null;', ext_src)
+
 
 if __name__ == "__main__":
     unittest.main()

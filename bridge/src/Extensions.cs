@@ -2754,38 +2754,33 @@ namespace SeaPowerAgentBridge
             try
             {
                 UnitFormation form = u.Formation;
+                if (form == null) return false;
                 bool wasFollowing = u.FollowingFormation;
-                if (form == null || !wasFollowing) return false;
 
                 bool broke = false;
-                if (u.IsFormationWingman)
+                Station st = form.GetStationForUnit(u);
+                if (st != null && st.LeaveFormation != null && st.LeaveFormation.CanExecute(null))
+                {
+                    st.LeaveFormation.Execute(null);
+                    broke = true;
+                }
+                if (u.Formation != null)
+                {
+                    try
+                    {
+                        form.DetachUnit(u);
+                        broke = true;
+                    }
+                    catch (Exception) { }
+                }
+                if (u.Formation != null && u.FollowingFormation)
                 {
                     form.MakeUnitActIndependently(u);
                     broke = true;
-                    if (u.FollowingFormation)
-                    {
-                        Station st = form.GetStationForUnit(u);
-                        if (st != null && st.LeaveFormation != null && st.LeaveFormation.CanExecute(null))
-                            st.LeaveFormation.Execute(null);
-                        else if (u.ActsIndependentlyInFormation != null)
-                            u.ActsIndependentlyInFormation.Value = true;
-                    }
+                    if (u.FollowingFormation && u.ActsIndependentlyInFormation != null)
+                        u.ActsIndependentlyInFormation.Value = true;
                 }
-                else
-                {
-                    Station st = form.GetStationForUnit(u);
-                    if (st != null && st.LeaveFormation != null && st.LeaveFormation.CanExecute(null))
-                    {
-                        st.LeaveFormation.Execute(null);
-                        broke = true;
-                    }
-                    else
-                    {
-                        form.MakeUnitActIndependently(u);
-                        broke = true;
-                    }
-                }
-                return wasFollowing && (!u.FollowingFormation || broke);
+                return u.Formation == null || (wasFollowing && !u.FollowingFormation) || broke;
             }
             catch (Exception) { }
             return false;
@@ -2810,6 +2805,7 @@ namespace SeaPowerAgentBridge
             o["wasWingman"] = wasWingman;
             o["detached"] = detached;
             o["followingFormationAfter"] = u != null && u.FollowingFormation;
+            o["inFormationAfter"] = u != null && u.Formation != null;
             o["formationName"] = Tok(formationName);
             o["executed"] = true;
             return o;

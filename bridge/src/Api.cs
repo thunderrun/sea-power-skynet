@@ -5716,14 +5716,30 @@ private static bool IsRefused(JToken result)
         internal static string NameField(object v)
         {
             if (v == null) return null;
-            string s = Names(v);
-            if (s == null) return null;
+            object cur = v;
+            for (int depth = 0; depth < 2; depth++)
+            {
+                if (cur == null) return null;
+                Type ct = cur.GetType();
+                string tn = ct.FullName;
+                if (tn != null && tn.StartsWith("SeaPower.SourcedProperty"))
+                {
+                    object inner = Member(cur, "Value");
+                    if (inner == null) inner = Member(cur, "<Value>k__BackingField");
+                    if (inner == null) return null;
+                    cur = inner;
+                    continue;
+                }
+                break;
+            }
+            string s = Names(cur);
+            if (s == null || s.Length == 0) return null;
             if (s.StartsWith("SeaPower."))
             {
-                object raw = Member(v, "Value");
-                if (raw == null) raw = v;
+                object raw = Member(cur, "Value");
+                if (raw == null) return s.StartsWith("SeaPower.SourcedProperty") ? null : s;
                 string inner = Names(raw);
-                if (inner != null) s = inner;
+                if (inner != null && inner.Length > 0) s = inner;
                 if (s.StartsWith("SeaPower."))
                 {
                     try
@@ -5738,6 +5754,7 @@ private static bool IsRefused(JToken result)
                     catch (Exception) { }
                 }
             }
+            if (s == null || s.Length == 0 || s.StartsWith("SeaPower.SourcedProperty")) return null;
             return s;
         }
 
