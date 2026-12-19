@@ -142,7 +142,7 @@ namespace SeaPowerAgentBridge
             RequireMain("campaign/deployment");
             string scene = SceneManager.GetActiveScene().name;
             LinearCampaignMapViewModel vm = LinearCampaignMapViewModel.Instance;
-            bool inCampaign = vm != null && string.Equals(scene, "linear-campaign", StringComparison.OrdinalIgnoreCase);
+            bool inCampaign = vm != null && IsCampaignSceneActive(scene);
 
             JObject o = new JObject();
             o["scene"] = Tok(scene);
@@ -2192,11 +2192,17 @@ namespace SeaPowerAgentBridge
             map[row.Id] = list;
         }
 
+        private static bool IsCampaignSceneActive(string scene)
+        {
+            return string.Equals(scene, "linear-campaign", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(scene, "background", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static LinearCampaignMapViewModel RequireCampaignVm()
         {
             LinearCampaignMapViewModel vm = LinearCampaignMapViewModel.Instance;
             string scene = SceneManager.GetActiveScene().name;
-            if (vm == null || !string.Equals(scene, "linear-campaign", StringComparison.OrdinalIgnoreCase))
+            if (vm == null || !IsCampaignSceneActive(scene))
                 throw new ApiException(409, "not_in_campaign",
                     "linear-campaign view is not active (current scene: " + (scene ?? "unknown") + ")", false);
             return vm;
