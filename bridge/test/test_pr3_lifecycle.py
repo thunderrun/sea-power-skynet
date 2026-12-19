@@ -370,6 +370,13 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
         self.assertIn("form.DetachUnit(u);", dt_block)
         self.assertIn('o["inFormationAfter"] = u != null && u.Formation != null;', ext_src)
 
+    def test_campaign_background_scene_support_invariants(self):
+        camp_src = (ROOT / "src" / "Campaign.cs").read_text(encoding="utf-8")
+        self.assertIn("private static bool IsCampaignSceneActive(string scene)", camp_src)
+        self.assertIn('string.Equals(scene, "background", StringComparison.OrdinalIgnoreCase)', camp_src)
+        self.assertIn("bool inCampaign = vm != null && IsCampaignSceneActive(scene);", camp_src)
+        self.assertIn("if (vm == null || !IsCampaignSceneActive(scene))", camp_src)
+
 
 if __name__ == "__main__":
     unittest.main()
