@@ -685,7 +685,14 @@ def t_altitude(args):
 
 
 def t_rtb(args):
-    return _unit_op("rtb", args)
+    body = {}
+    if args.get("recovery_point") is not None:
+        if not isinstance(args["recovery_point"], str):
+            raise ValueError("recovery_point must be a string, got %r" % (args["recovery_point"],))
+        body["recovery_point"] = args["recovery_point"]
+    if args.get("validate_only") is not None:
+        body["validate_only"] = _strict_bool(args, "validate_only")
+    return _unit_op("rtb", args, body)
 
 
 def t_ceasefire(args):
@@ -1278,6 +1285,10 @@ def t_mission(args):
     return call("GET", "/mission")
 
 
+def t_mission_zones(args):
+    return call("GET", "/mission/zones")
+
+
 def t_mission_events(args):
     return _read("/mission/events", {"limit": args.get("limit")})
 
@@ -1784,7 +1795,7 @@ TOOLS = [
     },
     {
         "name": "sp_unit",
-        "description": "Deep detail for one unit: waypoints, current order text, formation role, max speed, EMCON, altitude, damage (integrityPercent, damagePercent, floodingPercent, fireCount, isSinking, immobile, capsized, fires, damagedSystems) and fuel (fuelPercent, currentFuelKg, maxFuelKg, enduranceSeconds, rangeKm) when detail visibility is allowed (under v2 full-telemetry IntelPolicy, IntelPolicy.Decide returns Full for visible units; if redacted by policy, internal fields return null).",
+        "description": "Deep detail for one unit: waypoints, current order text, formation role, max speed, EMCON, altitude, homeBaseId, virtualRecovery (off-map Return Zone availability, returning status, distance, and recovery point for aircraft/helicopters), damage (integrityPercent, damagePercent, floodingPercent, fireCount, isSinking, immobile, capsized, fires, damagedSystems) and fuel (fuelPercent, currentFuelKg, maxFuelKg, enduranceSeconds, rangeKm) when detail visibility is allowed (under v2 full-telemetry IntelPolicy, IntelPolicy.Decide returns Full for visible units; if redacted by policy, internal fields return null).",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_unit,
     },
@@ -2036,8 +2047,31 @@ TOOLS = [
     },
     {
         "name": "sp_rtb",
-        "description": "Order a unit to return to base.",
-        "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
+        "description": (
+            "Order a unit to return to base. Uses the unit's physical home base when assigned; "
+            "for airborne aircraft or helicopters without a physical home base, automatically falls back "
+            "to native off-map Return Zone virtual recovery (selecting the pre-assigned or nearest allowed "
+            "recovery point, or an explicit recovery_point ID/label). Pass validate_only=true to preview "
+            "without issuing the order."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": dict(
+                U,
+                recovery_point={
+                    "type": "string",
+                    "description": (
+                        "Optional off-map recovery point ID or label (from sp_mission / sp_mission_zones) "
+                        "when the aircraft has no physical home base."
+                    ),
+                },
+                validate_only={
+                    "type": "boolean",
+                    "description": "Dry-run validation without mutating VirtualRecovery or issuing RTB.",
+                },
+            ),
+            "required": ["unit_id"],
+        },
         "handler": t_rtb,
     },
     {
@@ -3325,6 +3359,7 @@ TOOLS = [
         "name": "sp_mission",
         "description": (
             "Read current mission metadata, victory/ended status, non-hidden mission objectives, "
+            "player-visible off-map aircraft recoveryPoints (Return Zones), "
             "mission briefing text, forecast, pause/modal flags, scene transition status, and whether saving is allowed. "
             "Use missionSeconds for the active session clock (elapsedSeconds may span retries). "
             "While radioForcesNormalTime is true, wait for the radio sequence to finish before restoring speed. "
@@ -3333,6 +3368,16 @@ TOOLS = [
         ),
         "inputSchema": {"type": "object", "properties": {}, "required": []},
         "handler": t_mission,
+    },
+    {
+        "name": "sp_mission_zones",
+        "description": (
+            "Read-only: list mission off-map aircraft recoveryPoints (Return Zones) and authored "
+            "mapZones (deployment/patrol/spawn tactical zones with coordinates, radiusNm, polygon points, "
+            "and domain allow flags), filtered by player visibility unless reveal_foreign.on is enabled."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "handler": t_mission_zones,
     },
     {
         "name": "sp_mission_events",

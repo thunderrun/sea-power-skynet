@@ -24,8 +24,12 @@ Usage:
 """
 
 import argparse
+import os
 import time
 
+from sp_compaction_watch import (
+    DEFAULT_HEARTBEAT_FILE, release_watch_lease, touch_watch_lease,
+)
 from sp_ops import (
     DEFAULT_BASE, DEFAULT_STATE, cmd_status, dist_brg_nm, foreign_tracks,
     is_ship, load_state, mission_seconds, own_roster, pick_flagship, req,
@@ -103,6 +107,35 @@ def _engage_fast_closer(
     return actions
 
 
+def _touch_lease_safe(args):
+    if getattr(args, "no_heartbeat", False):
+        return
+    hb_file = getattr(args, "heartbeat_file", DEFAULT_HEARTBEAT_FILE)
+    if not hb_file:
+        return
+    poll = float(getattr(args, "poll", 2.0) or 2.0)
+    try:
+        touch_watch_lease(
+            heartbeat_file=hb_file,
+            lease_seconds=max(10.0, poll * 4.0),
+            pid=os.getpid(),
+        )
+    except Exception:
+        pass
+
+
+def _release_lease_safe(args):
+    if getattr(args, "no_heartbeat", False):
+        return
+    hb_file = getattr(args, "heartbeat_file", DEFAULT_HEARTBEAT_FILE)
+    if not hb_file:
+        return
+    try:
+        release_watch_lease(heartbeat_file=hb_file, pid=os.getpid())
+    except Exception:
+        pass
+
+
 def watch(args):
     base = args.base
     target_speed = snap_compression(max(1, min(args.max_speed, args.speed)))
@@ -141,6 +174,7 @@ def watch(args):
     deadline = time.time() + args.seconds
     try:
         while time.time() < deadline:
+            _touch_lease_safe(args)
             triggers = []
 
             # 1. Popups & Mission state
@@ -342,8 +376,11 @@ def watch(args):
         print("\n=== WATCH INTERVAL COMPLETE (%ds) ===" % args.seconds)
         cmd_status(base, flagship_id=args.flagship, auto_ack=False, state_file=args.state_file)
     finally:
-        if not args.keep_speed:
-            restore_speed(base)
+        try:
+            if not args.keep_speed:
+                restore_speed(base)
+        finally:
+            _release_lease_safe(args)
 
 
 def main():
@@ -368,6 +405,8 @@ def main():
     p.add_argument("--state-file", default=DEFAULT_STATE, help="Path to persisted watch state JSON")
     p.add_argument("--reset-state", action="store_true", help="Reset persisted watch state before polling")
     p.add_argument("--keep-speed", action="store_true", help="Do not drop compression back to x1 on exit")
+    p.add_argument("--heartbeat-file", default=DEFAULT_HEARTBEAT_FILE, help="Shared orchestrator heartbeat JSON path")
+    p.add_argument("--no-heartbeat", action="store_true", help="Disable touching the shared compaction-watch lease")
     args = p.parse_args()
     watch(args)
 

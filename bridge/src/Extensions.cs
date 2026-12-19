@@ -234,6 +234,11 @@ namespace SeaPowerAgentBridge
                 o["forecast"] = NullTok();
             }
 
+            IniHandler missionIni = (inMission && Singleton<SceneCreator>.InstanceExists(false))
+                ? Singleton<SceneCreator>.Instance.MissionIni
+                : null;
+            o["recoveryPoints"] = BuildRecoveryPointsArray(missionIni, true);
+
             return o;
         }
 
@@ -276,6 +281,435 @@ namespace SeaPowerAgentBridge
             o["returned"] = items.Count;
             o["events"] = items;
             return o;
+        }
+
+        internal static IReadOnlyList<AircraftRecoveryPoint> ReadMissionRecoveryPoints()
+        {
+            try
+            {
+                if (!Singleton<SceneCreator>.InstanceExists(false))
+                    return new List<AircraftRecoveryPoint>();
+                IniHandler missionIni = Singleton<SceneCreator>.Instance.MissionIni;
+                if (missionIni == null)
+                    return new List<AircraftRecoveryPoint>();
+                IReadOnlyList<AircraftRecoveryPoint> pts = AircraftRecoveryPoint.Read(missionIni);
+                return pts != null ? pts : (IReadOnlyList<AircraftRecoveryPoint>)new List<AircraftRecoveryPoint>();
+            }
+            catch (Exception)
+            {
+                return new List<AircraftRecoveryPoint>();
+            }
+        }
+
+        internal static JArray BuildRecoveryPointsArray(IniHandler missionIni, bool filterByVisibility)
+        {
+            JArray arr = new JArray();
+            if (missionIni == null) return arr;
+
+            IReadOnlyList<AircraftRecoveryPoint> pts = null;
+            try { pts = AircraftRecoveryPoint.Read(missionIni); }
+            catch (Exception) { pts = null; }
+            if (pts == null) return arr;
+
+            string playerTf = null;
+            try
+            {
+                if (Globals._playerTaskforce != null)
+                    playerTf = Globals._playerTaskforce._nameInMissionFile;
+            }
+            catch (Exception) { playerTf = null; }
+
+            bool reveal = Api.IntelRevealEnabled();
+            for (int i = 0; i < pts.Count; i++)
+            {
+                AircraftRecoveryPoint pt = pts[i];
+                if (pt == null) continue;
+                bool allowedForPlayer = !string.IsNullOrEmpty(playerTf)
+                    && string.Equals(pt.Side, playerTf, StringComparison.OrdinalIgnoreCase);
+                if (filterByVisibility && !reveal && !allowedForPlayer)
+                    continue;
+
+                JObject rp = new JObject();
+                rp["id"] = Tok(pt.Id);
+                rp["label"] = Tok(pt.Label);
+                rp["side"] = Tok(pt.Side);
+                rp["lat"] = FiniteOrNull(Math.Round(pt.Position.Latitude, 6));
+                rp["lon"] = FiniteOrNull(Math.Round(pt.Position.Longitude, 6));
+                rp["altitudeMeters"] = FiniteOrNull(Math.Round((double)pt.Position._height / 0.0148809375, 1));
+                rp["radiusNm"] = FiniteOrNull(Math.Round((double)pt.RadiusNm, 2));
+                rp["campaignAirbaseId"] = Tok(pt.CampaignAirbaseId != null ? pt.CampaignAirbaseId : "");
+                rp["allowedForPlayer"] = allowedForPlayer;
+                arr.Add(rp);
+            }
+            return arr;
+        }
+
+        internal static JObject MissionZonesState()
+        {
+            RequireMain("mission/zones");
+            string scene = SceneManager.GetActiveScene().name;
+            bool hasManager = Singleton<MissionManager>.InstanceExists(false);
+            bool inMission = scene == "mission" && hasManager && Globals._playerTaskforce != null;
+            bool reveal = Api.IntelRevealEnabled();
+            IniHandler missionIni = (inMission && Singleton<SceneCreator>.InstanceExists(false))
+                ? Singleton<SceneCreator>.Instance.MissionIni
+                : null;
+
+            if (!inMission || missionIni == null)
+            {
+                JObject empty = new JObject();
+                empty["inMission"] = inMission;
+                empty["revealSwitch"] = reveal;
+                empty["recoveryPointCount"] = 0;
+                empty["recoveryPoints"] = new JArray();
+                empty["mapZoneCount"] = 0;
+                empty["mapZones"] = new JArray();
+                return empty;
+            }
+
+            JArray recoveryPoints = BuildRecoveryPointsArray(missionIni, true);
+            JArray mapZones = BuildMapZonesArray(missionIni, reveal);
+
+            JObject o = new JObject();
+            o["inMission"] = true;
+            o["revealSwitch"] = reveal;
+            o["recoveryPointCount"] = recoveryPoints.Count;
+            o["recoveryPoints"] = recoveryPoints;
+            o["mapZoneCount"] = mapZones.Count;
+            o["mapZones"] = mapZones;
+            return o;
+        }
+
+        private static JArray BuildMapZonesArray(IniHandler missionIni, bool reveal)
+        {
+            JArray arr = new JArray();
+            if (missionIni == null) return arr;
+
+            string playerTf = null;
+            try
+            {
+                if (Globals._playerTaskforce != null)
+                    playerTf = Globals._playerTaskforce._nameInMissionFile;
+            }
+            catch (Exception) { playerTf = null; }
+
+            HashSet<string> deploymentSections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            CollectIniIndexedSectionNames(missionIni, "TaskForceModeDeploymentZones", "NumberOfDeploymentZones", "DeploymentZone", deploymentSections);
+            CollectIniIndexedSectionNames(missionIni, "TaskForceModeDeploymentZones", "NumberOfZones", "Zone", deploymentSections);
+            CollectIniIndexedSectionNames(missionIni, "Task Force Mode Deployment Zones", "NumberOfDeploymentZones", "DeploymentZone", deploymentSections);
+            CollectIniIndexedSectionNames(missionIni, "Task Force Mode Deployment Zones", "NumberOfZones", "Zone", deploymentSections);
+
+            List<string> sectionNames = ReadZoneSectionNamesWithFallback(missionIni, deploymentSections);
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < sectionNames.Count; i++)
+            {
+                string section = sectionNames[i];
+                if (string.IsNullOrEmpty(section) || !seen.Add(section)) continue;
+
+                IDictionary<string, string> kvs = null;
+                try { kvs = missionIni.GetSectionKeyValues(section); }
+                catch (Exception) { kvs = null; }
+                if (kvs == null) continue;
+
+                bool isDeployment = deploymentSections.Contains(section)
+                    || section.StartsWith("DeploymentZone", StringComparison.OrdinalIgnoreCase)
+                    || section.StartsWith("TaskForceModeDeploymentZone", StringComparison.OrdinalIgnoreCase);
+                MissionEditorMapZoneType fallbackType = isDeployment
+                    ? MissionEditorMapZoneType.Deployment
+                    : MissionEditorMapZoneType.Patrol;
+
+                try
+                {
+                    using (MissionEditorMapZoneItem item = MissionEditorMapZoneItem.FromProperties(section, kvs, fallbackType))
+                    {
+                        if (item == null) continue;
+                        bool showInMission = false;
+                        try { showInMission = item.ShowInMission; }
+                        catch (Exception) { showInMission = false; }
+                        if (!showInMission) continue;
+
+                        string itemSide = null;
+                        try { itemSide = item.Side; }
+                        catch (Exception) { itemSide = null; }
+
+                        string normSide = "";
+                        try
+                        {
+                            normSide = !string.IsNullOrEmpty(itemSide)
+                                ? AircraftRecoveryPoint.NormalizeSide(itemSide)
+                                : "";
+                        }
+                        catch (Exception) { normSide = ""; }
+
+                        bool sideVisible = reveal
+                            || string.IsNullOrEmpty(itemSide)
+                            || string.Equals(itemSide, "Neutral", StringComparison.OrdinalIgnoreCase)
+                            || (!string.IsNullOrEmpty(playerTf)
+                                && string.Equals(normSide, playerTf, StringComparison.OrdinalIgnoreCase));
+                        if (!sideVisible) continue;
+
+                        JObject z = new JObject();
+                        string secOut = section;
+                        try { if (!string.IsNullOrEmpty(item.SectionName)) secOut = item.SectionName; }
+                        catch (Exception) { }
+                        z["section"] = Tok(secOut);
+
+                        string keyVal = null;
+                        try { keyVal = item.Key; } catch (Exception) { keyVal = null; }
+                        z["key"] = Tok(keyVal);
+
+                        string nameVal = null;
+                        try { nameVal = item.Name; } catch (Exception) { nameVal = null; }
+                        z["name"] = Tok(nameVal);
+
+                        string labelVal = null;
+                        try { labelVal = item.Label; } catch (Exception) { labelVal = null; }
+                        z["label"] = Tok(labelVal);
+
+                        string zoneTypeVal = fallbackType.ToString();
+                        try { zoneTypeVal = item.ZoneType.ToString(); } catch (Exception) { }
+                        z["zoneType"] = Tok(zoneTypeVal);
+
+                        string shapeVal = null;
+                        try { shapeVal = item.Shape.ToString(); } catch (Exception) { shapeVal = null; }
+                        z["shape"] = Tok(shapeVal);
+
+                        z["side"] = Tok(itemSide);
+
+                        bool hasCenter = false;
+                        try { hasCenter = item.HasCenterPosition; } catch (Exception) { hasCenter = false; }
+                        if (hasCenter)
+                        {
+                            try
+                            {
+                                GeoPosition cp = item.CenterPosition;
+                                z["lat"] = FiniteOrNull(Math.Round(cp.Latitude, 6));
+                                z["lon"] = FiniteOrNull(Math.Round(cp.Longitude, 6));
+                            }
+                            catch (Exception)
+                            {
+                                z["lat"] = NullTok();
+                                z["lon"] = NullTok();
+                            }
+                        }
+                        else
+                        {
+                            z["lat"] = NullTok();
+                            z["lon"] = NullTok();
+                        }
+
+                        JToken radTok = NullTok();
+                        try
+                        {
+                            string radStr = item.RadiusNm;
+                            float r;
+                            if (!string.IsNullOrEmpty(radStr)
+                                && float.TryParse(radStr, NumberStyles.Float, CultureInfo.InvariantCulture, out r)
+                                && !float.IsNaN(r) && !float.IsInfinity(r))
+                            {
+                                radTok = new JValue(Math.Round((double)r, 2));
+                            }
+                        }
+                        catch (Exception) { radTok = NullTok(); }
+                        z["radiusNm"] = radTok;
+
+                        JArray ptsArr = new JArray();
+                        try
+                        {
+                            IReadOnlyList<GeoPosition> mp = item.MapPoints;
+                            if (mp != null)
+                            {
+                                for (int pi = 0; pi < mp.Count; pi++)
+                                {
+                                    GeoPosition gp = mp[pi];
+                                    JObject pObj = new JObject();
+                                    pObj["lat"] = FiniteOrNull(Math.Round(gp.Latitude, 6));
+                                    pObj["lon"] = FiniteOrNull(Math.Round(gp.Longitude, 6));
+                                    ptsArr.Add(pObj);
+                                }
+                            }
+                        }
+                        catch (Exception) { }
+                        z["points"] = ptsArr;
+
+                        bool allowVessels = false;
+                        bool allowSubmarines = false;
+                        bool allowAircraft = false;
+                        bool allowHelicopters = false;
+                        bool allowLandUnits = false;
+                        try { allowVessels = item.AllowVessels; } catch (Exception) { }
+                        try { allowSubmarines = item.AllowSubmarines; } catch (Exception) { }
+                        try { allowAircraft = item.AllowAircraft; } catch (Exception) { }
+                        try { allowHelicopters = item.AllowHelicopters; } catch (Exception) { }
+                        try { allowLandUnits = item.AllowLandUnits; } catch (Exception) { }
+
+                        z["allowVessels"] = allowVessels;
+                        z["allowSubmarines"] = allowSubmarines;
+                        z["allowAircraft"] = allowAircraft;
+                        z["allowHelicopters"] = allowHelicopters;
+                        z["allowLandUnits"] = allowLandUnits;
+
+                        arr.Add(z);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Skip malformed zone entry rather than failing /mission/zones.
+                }
+            }
+            return arr;
+        }
+
+        private static List<string> ReadZoneSectionNamesWithFallback(IniHandler missionIni, HashSet<string> deploymentSections)
+        {
+            List<string> result = new List<string>();
+            bool reflected = false;
+            try
+            {
+                MethodInfo mi = typeof(SceneMapViewModel).GetMethod(
+                    "ReadAuthoredZoneSectionNames", AnyStatic, null, new Type[] { typeof(IniHandler) }, null);
+                if (mi != null)
+                {
+                    IEnumerable raw = mi.Invoke(null, new object[] { missionIni }) as IEnumerable;
+                    if (raw != null)
+                    {
+                        reflected = true;
+                        foreach (object entry in raw)
+                        {
+                            string s = entry as string;
+                            if (!string.IsNullOrEmpty(s)) result.Add(s.Trim());
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                reflected = false;
+                result.Clear();
+            }
+
+            if (!reflected)
+            {
+                CollectIniIndexedSectionNames(missionIni, "Zones", "NumberOfZones", "Zone", result);
+                foreach (string dep in deploymentSections)
+                {
+                    result.Add(dep);
+                }
+            }
+            return result;
+        }
+
+        private static void CollectIniIndexedSectionNames(
+            IniHandler missionIni,
+            string sectionName,
+            string countKey,
+            string itemPrefix,
+            ICollection<string> target)
+        {
+            if (missionIni == null || target == null) return;
+            try
+            {
+                Dictionary<string, string> kvs = missionIni.GetSectionKeyValues(sectionName);
+                if (kvs == null) return;
+                string countStr;
+                int count = 0;
+                if (TryGetIniValueIgnoreCase(kvs, countKey, out countStr) && !string.IsNullOrEmpty(countStr))
+                {
+                    if (!int.TryParse(countStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out count))
+                        count = 0;
+                }
+                if (count < 0) count = 0;
+                if (count > 512) count = 512;
+                for (int i = 1; i <= count; i++)
+                {
+                    string val;
+                    if (TryGetIniValueIgnoreCase(kvs, itemPrefix + i.ToString(CultureInfo.InvariantCulture), out val)
+                        && !string.IsNullOrEmpty(val))
+                    {
+                        target.Add(val.Trim());
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private static bool TryGetIniValueIgnoreCase(IDictionary<string, string> kvs, string key, out string val)
+        {
+            val = null;
+            if (kvs == null || string.IsNullOrEmpty(key)) return false;
+            if (kvs.TryGetValue(key, out val)) return true;
+            foreach (KeyValuePair<string, string> kv in kvs)
+            {
+                if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    val = kv.Value;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal static JToken BuildVirtualRecoveryDetail(ObjectBase u)
+        {
+            if (u == null || !(u is Aircraft || u is Helicopter))
+                return NullTok();
+
+            VirtualAircraftRecovery vr = null;
+            try { vr = u.VirtualRecovery; }
+            catch (Exception) { vr = null; }
+            if (vr == null)
+                return NullTok();
+
+            JObject d = new JObject();
+            string pointId = null;
+            try { pointId = vr.PointId; } catch (Exception) { pointId = null; }
+            d["pointId"] = Tok(pointId);
+
+            bool available = false;
+            try { available = vr.Available; } catch (Exception) { available = false; }
+            d["available"] = available;
+
+            bool returning = false;
+            try { returning = vr.Returning; } catch (Exception) { returning = false; }
+            d["returning"] = returning;
+
+            bool physicalAssigned = false;
+            try { physicalAssigned = vr.PhysicalHomeAssigned; } catch (Exception) { physicalAssigned = false; }
+            d["physicalHomeAssigned"] = physicalAssigned;
+
+            bool hasDest = false;
+            try { hasDest = vr.HasDestination; } catch (Exception) { hasDest = false; }
+            d["hasDestination"] = hasDest;
+
+            AircraftRecoveryPoint pt = null;
+            try { pt = vr.Point; } catch (Exception) { pt = null; }
+
+            JToken distTok = NullTok();
+            if (pt != null)
+            {
+                try { distTok = FiniteOrNull(Math.Round((double)vr.DistanceKm, 2)); }
+                catch (Exception) { distTok = NullTok(); }
+            }
+            d["distanceKm"] = distTok;
+
+            if (pt != null)
+            {
+                JObject pObj = new JObject();
+                pObj["id"] = Tok(pt.Id);
+                pObj["label"] = Tok(pt.Label);
+                pObj["side"] = Tok(pt.Side);
+                pObj["lat"] = FiniteOrNull(Math.Round(pt.Position.Latitude, 6));
+                pObj["lon"] = FiniteOrNull(Math.Round(pt.Position.Longitude, 6));
+                pObj["radiusNm"] = FiniteOrNull(Math.Round((double)pt.RadiusNm, 2));
+                d["point"] = pObj;
+            }
+            else
+            {
+                d["point"] = NullTok();
+            }
+
+            return d;
         }
 
         internal static JObject PopupsState()

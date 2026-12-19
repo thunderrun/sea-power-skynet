@@ -7,11 +7,11 @@ CONTROL = {'sp_ticket_create','sp_ticket_report','sp_ticket_destroy','sp_ticket_
            'sp_comms_send','sp_comms_window','sp_agent_panel'}
 LIFECYCLE = {'sp_mission_load','sp_campaign_select','sp_campaign_deploy','sp_campaign_airborne',
              'sp_campaign_save','sp_campaign_load','sp_campaign_play','sp_campaign_ack'}
-READ_ONLY = set('sp_ping sp_session sp_session_fleet sp_state sp_units sp_unit sp_ammo sp_weapons sp_deck sp_sub sp_towed_sonar_state sp_ecm_state sp_vertical_state sp_tracks sp_tracks_brief sp_waypoints sp_taskforces sp_validate_attack sp_airborne sp_decktasks sp_screenshot sp_map_view sp_map_units sp_map_to_geo sp_plot_measure sp_plot_drawings sp_watch_list sp_watch_get sp_watch_events sp_comms_state sp_comms_page sp_environment sp_formations sp_mission sp_mission_events sp_popups sp_campaign_deployment'.split())
+READ_ONLY = set('sp_ping sp_session sp_session_fleet sp_state sp_units sp_unit sp_ammo sp_weapons sp_deck sp_sub sp_towed_sonar_state sp_ecm_state sp_vertical_state sp_tracks sp_tracks_brief sp_waypoints sp_taskforces sp_validate_attack sp_airborne sp_decktasks sp_screenshot sp_map_view sp_map_units sp_map_to_geo sp_plot_measure sp_plot_drawings sp_watch_list sp_watch_get sp_watch_events sp_comms_state sp_comms_page sp_environment sp_formations sp_mission sp_mission_zones sp_mission_events sp_popups sp_campaign_deployment'.split())
 ALIASES = {'sp_speed':'sp_set_speed'}
 TOPICS = {'plot':'绘图 地图 画图 标记 圈 多边形 文字 路线 擦除 map draw drawing marker polygon text ring route erase',
           'deck':'甲板 航母 飞机 起飞 返航 挂载 launch aircraft airborne carrier deck recover rearm',
-          'units':'单位 编队 舰艇 航速 航向 移动 脱离 独立 武器 交战 拦截 识别 雷达 声呐 拖曳 吊放 电子战 干扰 桅杆 相机 天气 温跃层 任务 目标 弹窗 存档 战役 部署 线导 断线 空化 状态 speed course move detach attack engage intercept vid identify track radar sonar towed dip ecm jam mast formation camera environment layer mission objective popup save load campaign deploy airborne play altitude cut_wires cavitation unit weapons',
+          'units':'单位 编队 舰艇 航速 航向 移动 脱离 独立 武器 交战 拦截 识别 雷达 声呐 拖曳 吊放 电子战 干扰 桅杆 相机 天气 温跃层 任务 目标 弹窗 存档 战役 部署 区域 回收 返航 线导 断线 空化 状态 speed course move detach attack engage intercept vid identify track radar sonar towed dip ecm jam mast formation camera environment layer mission zone zones recovery return_zone rtb objective popup save load campaign deploy airborne play altitude cut_wires cavitation unit weapons',
           'watch':'监视 条件 事件 watch event condition','time':'时间 暂停 倍率 time pause compression',
           'inspect':'检查 截图 反射 调试 raw inspect screenshot','comms':'通信 记录 会话 comms session'}
 NOTES = {
@@ -22,6 +22,7 @@ NOTES = {
  'sp_time':['Only change pause/compression when authorized. Workers must not extend simulation time to monitor their own results.'],
  'sp_raw':['Advanced fixed-host Bridge access only. Ticket and comms control routes cannot be called through raw.'],
  'sp_recover_aircraft':['Single-aircraft recall must not silently broaden to the whole airgroup. Follow actual deck task/aircraft evidence.'],
+ 'sp_rtb':['Uses physical home base when assigned; falls back to native off-map Return Zone virtual recovery when homeBaseId is null (supports optional recovery_point ID/label and validate_only).'],
  'sp_engage':['UI-style Engage by track_id (works on unidentified tracks) or target_id, with optional ammo / ammo_type / salvo / formation. Passing formation=true requires world resource scope in tickets.'],
  'sp_identify':['Visual Identification (VID) by player track_id (works on unidentified tracks) or target_id. Passing formation=true requires world resource scope in tickets.'],
  'sp_formation_edit':['Formation-level edits (move_station, swap_leader, break, rejoin, set_spacing) affect formation state and require world resource scope in tickets.'],
@@ -62,10 +63,12 @@ def find(args, tools=None):
         if name.startswith('sp_api_'):continue
         group=domain(name)
         if selected and selected!=group:continue
-        haystack=(name+' '+tool['description']+' '+TOPICS.get(group,'')).lower()
+        name_lower=name.lower()
+        desc_lower=tool['description'].lower()
+        haystack=name_lower+' '+desc_lower+' '+TOPICS.get(group,'').lower()
         terms=query.split()
         if terms and not any(term in haystack for term in terms):continue
-        score=sum((5 if term in name else 1) for term in terms if term in haystack)
+        score=sum((5 if term in name_lower else (2 if term in desc_lower else 1)) for term in terms if term in haystack)
         schema=tool['inputSchema']
         hits.append((score,{'name':name,'domain':group,'workerAllowed':tactical_wildcard(name),
             'lifecycle':name in LIFECYCLE,'readOnly':name in READ_ONLY,'required':schema.get('required',[]),

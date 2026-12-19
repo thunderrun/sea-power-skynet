@@ -1134,6 +1134,13 @@ namespace SeaPowerAgentBridge
                     return OnMain(delegate { return Extensions.MissionState(); });
                 }
                 string mOp = seg[1];
+                if (mOp == "zones")
+                {
+                    if (seg.Length != 2)
+                        throw new ApiException(404, "not_found", "expected /mission/zones", false);
+                    if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                    return OnMain(delegate { return Extensions.MissionZonesState(); });
+                }
                 if (mOp == "events")
                 {
                     if (!isGet) throw MethodNotAllowed(method, path, "GET");
@@ -1165,7 +1172,7 @@ namespace SeaPowerAgentBridge
                     return OnMain(delegate { return Extensions.MissionLoad(req); });
                 }
                 throw new ApiException(404, "not_found",
-                    "expected /mission, /mission/events, /mission/popups, /mission/popups/ack, /mission/save or /mission/load", false);
+                    "expected /mission, /mission/zones, /mission/events, /mission/popups, /mission/popups/ack, /mission/save or /mission/load", false);
             }
 
             if (head == "campaign")
@@ -1604,6 +1611,24 @@ namespace SeaPowerAgentBridge
                 o["orderFeedback"] = SafeStr(Rx(u, "OrderFeedbackText"));
                 o["damage"] = Extensions.BuildUnitDamageDetail(u);
                 o["fuel"] = Extensions.BuildUnitFuelDetail(u);
+                // Read-only invariant: only inspect existing home-base state during GET /units/{id}.
+                object hbRaw = Member(u, "_homeBase");
+                if (hbRaw == null)
+                {
+                    try { hbRaw = Invoke0(u, "getHomeBase"); }
+                    catch (Exception) { hbRaw = null; }
+                }
+                ObjectBase homeBase = hbRaw as ObjectBase;
+                JToken homeBaseIdTok = JValue.CreateNull();
+                if (homeBase != null)
+                {
+                    try { homeBaseIdTok = new JValue(homeBase.UniqueID); }
+                    catch (Exception) { homeBaseIdTok = JValue.CreateNull(); }
+                }
+                o["homeBaseId"] = homeBaseIdTok;
+                o["virtualRecovery"] = (u is Aircraft || u is Helicopter)
+                    ? Extensions.BuildVirtualRecoveryDetail(u)
+                    : JValue.CreateNull();
             }
             else
             {
@@ -1627,6 +1652,8 @@ namespace SeaPowerAgentBridge
                 o["orderRedacted"] = true;
                 o["damage"] = JValue.CreateNull();
                 o["fuel"] = JValue.CreateNull();
+                o["homeBaseId"] = JValue.CreateNull();
+                o["virtualRecovery"] = JValue.CreateNull();
             }
             return o;
         }
@@ -2363,7 +2390,7 @@ private static bool IsRefused(JToken result)
             if (op == "towed") return new string[] { "action", "active", "below_layer", "formation", "validate_only" };
             if (op == "dip_sonar") return new string[] { "lat", "lon", "clear_existing", "validate_only" };
             if (op == "ecm") return new string[] { "action", "target", "lat", "lon", "validate_only" };
-            if (op == "rtb") return new string[0];
+            if (op == "rtb") return new string[] { "recovery_point", "validate_only" };
             if (op == "waypointClear") return new string[0];
             if (op == "detach") return new string[0];
             return null; // unknown op - the dispatch switch reports it
@@ -2826,6 +2853,11 @@ private static bool IsRefused(JToken result)
                         + "GroundTaxiPhysics.get_PositionError, once per FixedUpdate, until the process ended. "
                         + "Leave delayed at its default true, or send unsafe_immediate:true when you really "
                         + "mean the immediate form.", false);
+            }
+            else if (op == "rtb")
+            {
+                ReqStr(req, "recovery_point", null);
+                ReqBool(req, "validate_only", false);
             }
         }
 
@@ -3544,10 +3576,10 @@ private static bool IsRefused(JToken result)
             }
             else if (op == "rtb")
             {
-                // m04026: with a null base ReturnToBase was a display order only. The
-                // aircraft kept circling the carrier (landingInProgress stayed false) and
-                // the reply still claimed a return. Resolve the hull's own home base; if
-                // there is none, refuse instead of pretending.
+                bool validateOnly = ReqBool(req, "validate_only", false);
+                string requestedPoint = ReqStr(req, "recovery_point", null);
+
+                // Resolve physical home base first (preserves carrier/airfield RTB behavior).
                 object hbRaw = null;
                 try { InvokeN(u, "SearchForHomeBase", new Type[0], new object[0]); }
                 catch (Exception) { }
@@ -3558,14 +3590,156 @@ private static bool IsRefused(JToken result)
                     catch (Exception) { hbRaw = null; }
                 }
                 ObjectBase homeBase = hbRaw as ObjectBase;
-                if (homeBase == null)
-                    throw new ApiException(409, "no_home_base",
-                        "no home base is known for this unit, so ReturnToBase would be a display order only and"
-                        + " nothing was ordered. A carrier air group is recalled with POST /units/<carrier>/recover.",
-                        false);
-                u.setOrder(Order.Type.ReturnToBase, homeBase, true);
-                o["action"] = "rtb";
-                o["homeBase"] = SafeNum(Rx(homeBase, "UniqueID"));
+                if (homeBase != null)
+                {
+                    if (!string.IsNullOrEmpty(requestedPoint))
+                        throw new ApiException(409, "physical_home_base_assigned",
+                            "unit already has a physical home base (" + SafeStr(Rx(homeBase, "UniqueID"))
+                            + "); omit recovery_point to RTB to its home base", false);
+
+                    if (validateOnly)
+                    {
+                        o["action"] = "rtb";
+                        o["validated"] = true;
+                        o["executed"] = false;
+                        o["recoveryMode"] = "physical";
+                        o["homeBase"] = SafeNum(Rx(homeBase, "UniqueID"));
+                    }
+                    else
+                    {
+                        u.setOrder(Order.Type.ReturnToBase, homeBase, true);
+                        o["action"] = "rtb";
+                        o["recoveryMode"] = "physical";
+                        o["homeBase"] = SafeNum(Rx(homeBase, "UniqueID"));
+                    }
+                }
+                else
+                {
+                    if (!(u is Aircraft || u is Helicopter))
+                        throw new ApiException(409, "no_home_base",
+                            "no home base is known for this unit, so ReturnToBase would be a display order only and"
+                            + " nothing was ordered. A carrier air group is recalled with POST /units/<carrier>/recover.",
+                            false);
+
+                    VirtualAircraftRecovery vr = null;
+                    try { vr = u.VirtualRecovery; }
+                    catch (Exception) { vr = null; }
+                    if (vr == null || vr.PhysicalHomeAssigned)
+                        throw new ApiException(409, "no_home_base",
+                            "no home base is known for this unit, so ReturnToBase would be a display order only and"
+                            + " nothing was ordered. A carrier air group is recalled with POST /units/<carrier>/recover.",
+                            false);
+
+                    IReadOnlyList<AircraftRecoveryPoint> allPts = Extensions.ReadMissionRecoveryPoints();
+                    List<AircraftRecoveryPoint> allowedPts = new List<AircraftRecoveryPoint>();
+                    if (allPts != null)
+                    {
+                        for (int i = 0; i < allPts.Count; i++)
+                        {
+                            AircraftRecoveryPoint candidate = allPts[i];
+                            if (candidate == null) continue;
+                            bool allowed = false;
+                            try { allowed = candidate.Allows(u); }
+                            catch (Exception) { allowed = false; }
+                            if (allowed) allowedPts.Add(candidate);
+                        }
+                    }
+
+                    AircraftRecoveryPoint pt = null;
+                    if (!string.IsNullOrEmpty(requestedPoint))
+                    {
+                        for (int i = 0; i < allowedPts.Count; i++)
+                        {
+                            if (string.Equals(allowedPts[i].Id, requestedPoint, StringComparison.OrdinalIgnoreCase))
+                            {
+                                pt = allowedPts[i];
+                                break;
+                            }
+                        }
+                        if (pt == null)
+                        {
+                            for (int i = 0; i < allowedPts.Count; i++)
+                            {
+                                if (string.Equals(allowedPts[i].Label, requestedPoint, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    pt = allowedPts[i];
+                                    break;
+                                }
+                            }
+                        }
+                        if (pt == null)
+                            throw new ApiException(404, "recovery_point_not_found",
+                                "no allowed recovery point matched '" + requestedPoint + "'", false);
+                    }
+                    else if (vr.Available && vr.Point != null)
+                    {
+                        pt = vr.Point;
+                    }
+                    else if (allowedPts.Count > 0)
+                    {
+                        GeoPosition uPos = u._geoPosition;
+                        float bestDist = float.MaxValue;
+                        for (int i = 0; i < allowedPts.Count; i++)
+                        {
+                            float d = float.MaxValue;
+                            try { d = allowedPts[i].DistanceKm(uPos); }
+                            catch (Exception) { d = float.MaxValue; }
+                            if (pt == null || d < bestDist)
+                            {
+                                pt = allowedPts[i];
+                                bestDist = d;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        throw new ApiException(409, "no_home_base",
+                            "no home base or allowed off-map recovery point is available for this unit, so ReturnToBase cannot be ordered.",
+                            false);
+                    }
+
+                    bool inFlight = false;
+                    Aircraft ac = u as Aircraft;
+                    Helicopter helo = u as Helicopter;
+                    if (ac != null) inFlight = ac._isInFlight;
+                    else if (helo != null) inFlight = helo._isInFlight;
+                    if (!inFlight || !u.HasControl || u.IsDestroyed || u.IsDespawned)
+                        throw new ApiException(409, "rtb_refused",
+                            "unit cannot execute off-map RTB (must be airborne, intact, and under control)", false);
+
+                    if (validateOnly)
+                    {
+                        o["action"] = "rtb";
+                        o["validated"] = true;
+                        o["executed"] = false;
+                        o["homeBase"] = JValue.CreateNull();
+                        o["recoveryMode"] = "virtual_recovery";
+                        o["recoveryPoint"] = pt.Id;
+                        o["recoveryLabel"] = pt.Label;
+                        o["recoveryLat"] = Math.Round(pt.Position.Latitude, 6);
+                        o["recoveryLon"] = Math.Round(pt.Position.Longitude, 6);
+                        o["recoveryRadiusNm"] = Math.Round((double)pt.RadiusNm, 2);
+                    }
+                    else
+                    {
+                        vr.Cancel();
+                        vr.PointId = pt.Id;
+                        u.setOrder(Order.Type.ReturnToBase, (ObjectBase)null, true);
+                        if (!vr.Returning)
+                            throw new ApiException(409, "rtb_refused",
+                                "native VirtualRecovery.Begin() did not engage ReturnToBase", false);
+
+                        o["action"] = "rtb";
+                        o["homeBase"] = JValue.CreateNull();
+                        o["recoveryMode"] = "virtual_recovery";
+                        o["recoveryPoint"] = pt.Id;
+                        o["recoveryLabel"] = pt.Label;
+                        o["recoveryLat"] = Math.Round(pt.Position.Latitude, 6);
+                        o["recoveryLon"] = Math.Round(pt.Position.Longitude, 6);
+                        o["recoveryRadiusNm"] = Math.Round((double)pt.RadiusNm, 2);
+                        o["returning"] = vr.Returning;
+                    }
+                }
             }
             else if (op == "ceasefire")
             {

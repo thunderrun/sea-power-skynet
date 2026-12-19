@@ -101,7 +101,8 @@ When a destroyer/frigate must transit a submarine-threatened chokepoint:
 
 ### Phase 4 — Recovery & Objective Completion
 - Recover airborne aircraft safely before steaming far away.
-- Verify exact coordinates and radius of any withdrawal/exit zone so the flagship sails straight into the zone center (`waypointClear` + `move` + `telegraph: 5`).
+- For off-map campaign aircraft without a physical carrier/airfield (`homeBaseId == null`, e.g., land-based strike/MPA flights operating from Return Zones), inspect `GET /mission` (`recoveryPoints`) or `GET /mission/zones` (`recoveryPoints` and authored `mapZones`), and `GET /units/{id}` (`homeBaseId`, `virtualRecovery`). Recall them via `POST /units/{id}/rtb {}` (automatically uses their assigned `VirtualRecovery` point or nearest allowed off-map Return Zone), `POST /units/{id}/rtb {"recovery_point": "<id_or_label>"}`, or preview with `{"validate_only": true}`.
+- Verify exact coordinates and radius of any withdrawal/exit zone (`GET /mission/zones` -> `mapZones`) so the flagship sails straight into the zone center (`waypointClear` + `move` + `telegraph: 5`).
 - Treat `missionStatus=Victory` alone as provisional. In UK01 the game can award victory while the optional Santa Fe search still has an hour of simulation time left. If the clock is running and no dialog is open, continue toward remaining objectives. Preserve manual pauses.
 - Inspect `GET /mission` and `GET /mission/popups` together. For a result choice, record objectives, score and losses. Read `actionMessage` and `secondaryActionMessage` and choose the labeled **Exit mission** action when ready. Button order can vary.
 - The choice opens the debrief. Once `debriefOpen=true`, record the final result even if `missionEnded=false`. Run `python scripts/sp_ops.py exit-debrief` from this skill's folder to leave it once. The command verifies the scene change. Check the new campaign autosave separately before advancing.
@@ -120,6 +121,27 @@ For carrier-group or multi-front missions where simultaneous CAP, deck ops, SAM 
 1. **Disjoint unit-ID ownership**: assign explicit unit IDs to each subagent so two commanders never issue orders to the same hull or aircraft.
 2. **Asymmetric time control**: any subagent may drop `POST /time` to `x1` immediately on inbound air/missile threats, new contacts, or damage; **only** the Main Agent may raise compression back above `x1`.
 
+## Compaction-Safe Battlefield Monitoring & Auto-Pause
+
+Long missions can trigger orchestrator context compaction between tool turns, leaving an unpaused or time-accelerated fleet unattended. Protect the fleet using **either** the pre-written background watch script or a dedicated Helium watcher subagent:
+
+1. **Option A — Pre-written Background Watch Script (`scripts/sp_compaction_watch.py`)**:
+   - Launch `sp_compaction_watch.py` in the background *before* unpausing or raising time compression:
+     ```bash
+     python skills/seapower-tactical-play/scripts/sp_compaction_watch.py watch --stale-seconds 25 --pause-on-urgent
+     ```
+   - Optionally bind the Antigravity conversation SQLite DB (`--conversation-id <ID>`, `--conversation-db <PATH>`, or `--auto-conversation` pinned once at startup) and/or a transcript log (`--watch-log <PATH>`).
+   - Refresh the orchestrator heartbeat between turns so active orchestration does not trip staleness:
+     ```bash
+     python skills/seapower-tactical-play/scripts/sp_compaction_watch.py heartbeat --conversation-id <ID>
+     ```
+   - **Automatic Coordination with `sp_tactical_watch.py`**: While `sp_tactical_watch.py` runs in the foreground, it renews a PID-checked lease (`leaseUntil` + `activeWatchPid`) in the shared heartbeat file and refreshes `updatedAt` upon exiting (`--no-heartbeat` disables this). `sp_compaction_watch.py` suppresses compaction pauses during an active tactical-watch lease and pauses immediately (`POST /time {"paused": true, "compression": 1}`) if the orchestrator stalls or enters compaction between turns, or on urgent combat triggers (`--pause-on-urgent`: `OWN_LOSS`, `OWN_DAMAGE`, `POPUP_CHOICE`, `URGENT_EVENT`).
+   - **Safety Guardrails**: `sp_compaction_watch.py` never sends `paused: false`, never overrides manual pauses/modals/debriefs, latches `pausedByWatcher` (re-arming only on post-pause orchestrator activity while unpaused), and records `pausedByWatcher`, `pauseReason`, `pausedAt`, and `missionSeconds` in the state/heartbeat JSON.
+
+2. **Option B — Dedicated Helium Watcher Subagent**:
+   - Spawn a fast Helium model subagent (e.g., `Gemini Helium (Medium)` / `flash`) dedicated to continuous supervision while the main orchestrator thinks or compacts.
+   - Have the Helium subagent run `sp_compaction_watch.py` (or poll `GET /mission`, `GET /units` `mine == true`, `GET /tracks`, and `GET /mission/events` with read-only + `POST /time {"paused": true, "compression": 1}` pause authority) and immediately pause the game if the orchestrator stops sending heartbeats/responses during compaction or if urgent combat alerts appear.
+
 ## Isolated campaign batches
 
 Use the [campaign batch guide](./references/campaign-batches.md) for PowerShell commands, native event numbers, checkpoint comparisons and interrupted-run recovery.
@@ -134,5 +156,6 @@ Use the [campaign batch guide](./references/campaign-batches.md) for PowerShell 
 - **Naval Aviation & Fleet Tactics Playbook**: [references/tactics-playbook.md](./references/tactics-playbook.md) — battle-tested lessons from Falklands UK03 (*Carriers at War*, 65/65), UK04 (*Raid on Goose Green*, 100%), UK04A (*The Deseado Trap*, 100/100), UK05 (*Falkland Sound*, 120/120 at 0% damage), UK07A (*Stanley Night Patrol*, 700/700), and UK08 (*The Final Approach*, Victory at 0% new ship damage).
 - **Executable Scripts**:
   - [scripts/sp_ops.py](./scripts/sp_ops.py) — player-view `status`, `decks`, `campaign`, informational popup `ack`, `watch` and explicit `exit-debrief`.
-  - [scripts/sp_tactical_watch.py](./scripts/sp_tactical_watch.py) — event-driven tactical watchdog with speed control, auto-drop to `x1` on threats, and optional auto-CAP setup.
+  - [scripts/sp_tactical_watch.py](./scripts/sp_tactical_watch.py) — event-driven tactical watchdog with speed control, auto-drop to `x1` on threats, optional auto-CAP setup, and shared compaction-watch lease coordination.
+  - [scripts/sp_compaction_watch.py](./scripts/sp_compaction_watch.py) — compaction-safe background auto-pause watcher (`heartbeat` + `watch`, DB/log/heartbeat detectors, optional `--pause-on-urgent` emergency guard).
   - [scripts/sp_strike_wave.py](./scripts/sp_strike_wave.py) — coordinated hi-lo-hi EMCON stealth strike rally, dive, and safe Winchester RTB helper.

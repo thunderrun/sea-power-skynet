@@ -31,6 +31,9 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - Poll `GET /mission/popups` (`modalCount`, `briefingOpen`, `messagePaused`, `modals`).
   - Only auto-ack informational messages during active play. Inspect `missionStatus`, `missionEnded`, `debriefOpen` and all modal actions first. In UK06 the victory popup and debrief both appeared before the native end flag changed.
   - Leave end-of-mission debriefs and choice dialogs open for inspection.
+- **Mission Recovery Points & Authored Map Zones (`GET /mission`, `GET /mission/zones`)**:
+  - `GET /mission` includes `recoveryPoints` (always a JSON array `[]` when out of mission): each entry exposes `id`, `label`, `side`, `lat`, `lon`, `altitudeMeters`, `radiusNm`, `campaignAirbaseId`, and `allowedForPlayer`. Filtered to the player's taskforce (`allowedForPlayer == true`) unless `IntelRevealEnabled` is active.
+  - `GET /mission/zones` (GET only; 405 on non-GET) returns `{inMission, revealSwitch, recoveryPointCount, recoveryPoints, mapZoneCount, mapZones}`. Each `mapZones` entry exposes `section`, `key`, `name`, `label`, `zoneType` (`"Deployment"`, `"Patrol"`, `"Spawn"`), `shape`, `side`, `lat`, `lon`, `radiusNm`, `points[]`, `allowVessels`, `allowSubmarines`, `allowAircraft`, `allowHelicopters`, and `allowLandUnits` (filtered to player/neutral/empty sides when `ShowInMission == true` unless `revealSwitch` is `true`).
 
 ## 3. Movement, Waypoints, and Surface Steering
 - **`move`, `course`, and `speed` Atomic Clear & Detach**:
@@ -89,9 +92,15 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - **Inspect Deck**: `GET /units/{carrier}/deck` gives exact `fileName` (e.g. `rn_frs1`), ready `number`, and available `loadouts`; `GET /units/{carrier}/decktasks` shows `Preparing to Launch`, `Ready to Launch`, `Launching`, `Landing`, `RTB`, and `Servicing` (`CoolDownTask`) with remaining countdowns in `info`.
 - **Launch**: `POST /units/{carrier}/launch {"aircraft": "rn_frs1", "loadout": "Strike", "launch_count": 1}` (field is `launch_count`, **not** `count`). The bridge resolves exact `fileName` or unique `displayName` (e.g. `"FRS.1"` -> `"rn_frs1"`, returned in `aircraftResolved`), and on failure reports `availableAircraft` plus `pendingLaunchTasks` so frozen pre-staged deck tasks are obvious.
   - Launches are asynchronous (`confirmation: "submitted"`); poll `GET /units` for newly spawned airborne aircraft.
-- **Recall / RTB**:
-  - `POST /units/{aircraft}/rtb {}` is much more reliable than `POST /units/{carrier}/recover` for recalling individual aircraft.
-  - Once an aircraft enters the carrier landing pattern (`currentWaypoint: "CircuitWaypoint_0"`), `controllable` becomes `false` and `_isInFlight` becomes `false`, so `engage` will refuse it.
+- **Recall / RTB (`POST /units/{id}/rtb` & `GET /units/{id}`)**:
+  - `GET /units/{id}` exposes `homeBaseId` (numeric ID or `null`) and `virtualRecovery` (`null` for non-air units or when redacted/foreign): `{pointId, available, returning, physicalHomeAssigned, hasDestination, distanceKm, point}` where `point` has `{id, label, side, lat, lon, radiusNm}` or `null`.
+  - `POST /units/{aircraft}/rtb {}` is much more reliable than `POST /units/{carrier}/recover` for recalling individual aircraft, and works for both physical home bases and off-map Return Zones:
+    - **Physical home base (`homeBase != null`)**: preserves physical RTB (`recoveryMode: "physical"`, `homeBase: <id>`). Passing `"recovery_point"` when a physical home base is assigned returns `409 physical_home_base_assigned`.
+    - **Off-map Return Zone fallback (`homeBase == null` on `Aircraft`/`Helicopter`)**: `POST /units/{id}/rtb {}` (empty JSON body) invokes native `VirtualAircraftRecovery` via `setOrder(Order.Type.ReturnToBase, null, true)` using `vr.Point` if already assigned, or the nearest allowed `AircraftRecoveryPoint` (`recoveryMode: "virtual_recovery"`, `homeBase: null`, `recoveryPoint`, `recoveryLabel`, `recoveryLat`, `recoveryLon`, `recoveryRadiusNm`, `returning: true`).
+    - Optional `{"recovery_point": "<id or label>"}` selects a specific allowed recovery point (`404 recovery_point_not_found` if unmatched/disallowed).
+    - Optional `{"validate_only": true}` previews `recoveryMode` and target coordinates without mutating `VirtualRecovery.PointId` or issuing `setOrder`.
+    - Returns `409 no_home_base` for non-air units or when no allowed recovery point exists, and `409 rtb_refused` if the aircraft is not airborne, intact, and under control (`_isInFlight`), or if native `VirtualRecovery.Begin()` does not engage (`returning == false`).
+  - Once an aircraft enters a physical carrier landing pattern (`currentWaypoint: "CircuitWaypoint_0"`), `controllable` becomes `false` and `_isInFlight` becomes `false`, so `engage` will refuse it.
 - **Abort Pre-Staged `Ready to Launch` Tasks**: Campaign missions often start with pre-staged aircraft or shipborne helicopters in `PendingLaunchTask` (`label: "Ready to Launch"`, negative `duration`) that sit frozen on deck, causing `deck.airgroupOnBoard[].number` to read `0` and `POST /units/{id}/launch` to refuse. Calling `POST /units/{ship}/abort {"all": true}` (or `{"task": "<uid>"}`) clears the frozen task so `POST /units/{ship}/launch` launches cleanly with your chosen loadout.
 - **Helicopter Takeoff Control & Post-Landing Rearm Cooldown**:
   - Newly launched helicopters take ~60 s game time after spawn before `hasControl == true` and gain control at low hover altitude (`~25–30 ft`, so poll `hasControl == true`, not `altitude > 120`).
