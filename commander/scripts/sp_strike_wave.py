@@ -39,12 +39,20 @@ def cmd_config(args):
         req(args.base, "POST", "/units/%d/weapon_status" % uid, {"status": "tight"})
         req(args.base, "POST", "/units/%d/radar" % uid, {"on": False})
         req(args.base, "POST", "/units/%d/altitude" % uid, {"feet": args.alt})
-        if not det.get("formationWingman"):
-            req(args.base, "POST", "/units/%d/waypointClear" % uid, {})
-            req(args.base, "POST", "/units/%d/move" % uid, {"lat": args.lat, "lon": args.lon})
-            req(args.base, "POST", "/units/%d/speed" % uid, {"knots": args.speed})
-            print("[LEADER]  %d (%s) -> Tight, Radar OFF, %d ft, %d kts, Rally (%.3f, %.3f)" % (
-                uid, det.get("name", "?"), args.alt, args.speed, args.lat, args.lon))
+        if not args.keep_formations or not det.get("formationWingman"):
+            if not args.keep_formations and det.get("formationWingman"):
+                req(args.base, "POST", "/units/%d/detach" % uid, {})
+            move_body = {"lat": args.lat, "lon": args.lon, "clear": True}
+            if not args.keep_formations:
+                move_body["detach"] = True
+            req(args.base, "POST", "/units/%d/move" % uid, move_body)
+            spd_body = {"knots": args.speed}
+            if not args.keep_formations:
+                spd_body["detach"] = True
+            req(args.base, "POST", "/units/%d/speed" % uid, spd_body)
+            role = "SINGLE" if not args.keep_formations else "LEADER"
+            print("[%s]  %d (%s) -> Tight, Radar OFF, %d ft, %d kts, Rally (%.3f, %.3f)" % (
+                role, uid, det.get("name", "?"), args.alt, args.speed, args.lat, args.lon))
         else:
             print("[WINGMAN] %d (%s) -> Tight, Radar OFF, %d ft (staying in formation)" % (
                 uid, det.get("name", "?"), args.alt))
@@ -54,13 +62,16 @@ def cmd_sync(args):
     leaders = parse_ids(args.leaders)
     if not leaders:
         return
-    # Order leaders from farthest ahead (closest to target) to trailing if target given,
+    # Order units/leaders from farthest ahead (closest to target) to trailing if target given,
     # otherwise assign linearly from slow -> fast in the order supplied.
     n = len(leaders)
     for idx, uid in enumerate(leaders):
         frac = 0.0 if n == 1 else idx / float(n - 1)
         spd = int(round(args.slow + frac * (args.fast - args.slow)))
-        res = req(args.base, "POST", "/units/%d/speed" % uid, {"knots": spd})
+        body = {"knots": spd}
+        if not args.keep_formations:
+            body["detach"] = True
+        res = req(args.base, "POST", "/units/%d/speed" % uid, body)
         print("[SYNC] %d -> %d kts (ok=%s)" % (uid, spd, res.get("ok")))
 
 
@@ -68,12 +79,20 @@ def cmd_dive(args):
     leaders = parse_ids(args.leaders)
     for uid in leaders:
         req(args.base, "POST", "/units/%d/radar" % uid, {"on": False})
-        req(args.base, "POST", "/units/%d/waypointClear" % uid, {})
-        req(args.base, "POST", "/units/%d/move" % uid, {"lat": args.lat, "lon": args.lon, "height_state": "VeryLow"})
-        req(args.base, "POST", "/units/%d/altitude" % uid, {"feet": args.alt, "formation": True})
-        req(args.base, "POST", "/units/%d/speed" % uid, {"knots": args.dive_speed})
-    print("[DIVE INITIATED] %d leaders -> %d ft @ %d kts toward (%.3f, %.3f), Radar OFF" % (
-        len(leaders), args.alt, args.dive_speed, args.lat, args.lon), flush=True)
+        move_body = {"lat": args.lat, "lon": args.lon, "height_state": "VeryLow", "clear": True}
+        alt_body = {"feet": args.alt}
+        spd_body = {"knots": args.dive_speed}
+        if args.keep_formations:
+            alt_body["formation"] = True
+        else:
+            move_body["detach"] = True
+            spd_body["detach"] = True
+        req(args.base, "POST", "/units/%d/move" % uid, move_body)
+        req(args.base, "POST", "/units/%d/altitude" % uid, alt_body)
+        req(args.base, "POST", "/units/%d/speed" % uid, spd_body)
+    label = "leaders" if args.keep_formations else "jets"
+    print("[DIVE INITIATED] %d %s -> %d ft @ %d kts toward (%.3f, %.3f), Radar OFF" % (
+        len(leaders), label, args.alt, args.dive_speed, args.lat, args.lon), flush=True)
 
     req(args.base, "POST", "/time", {"compression": args.watch_speed, "paused": False})
     leveled = False
@@ -101,11 +120,17 @@ def cmd_dive(args):
 
         if not leveled and max(alts) <= args.level_threshold:
             for uid in leaders:
-                req(args.base, "POST", "/units/%d/altitude" % uid, {"feet": args.alt, "formation": True})
-                req(args.base, "POST", "/units/%d/speed" % uid, {"knots": args.dash_speed})
+                alt_body = {"feet": args.alt}
+                spd_body = {"knots": args.dash_speed}
+                if args.keep_formations:
+                    alt_body["formation"] = True
+                else:
+                    spd_body["detach"] = True
+                req(args.base, "POST", "/units/%d/altitude" % uid, alt_body)
+                req(args.base, "POST", "/units/%d/speed" % uid, spd_body)
             leveled = True
-            print("[DECK LEVEL] Max alt=%.0f ft -> ALL leaders set to %d ft @ %d kts dash!" % (
-                max(alts), args.alt, args.dash_speed), flush=True)
+            print("[DECK LEVEL] Max alt=%.0f ft -> ALL %s set to %d ft @ %d kts dash!" % (
+                max(alts), label, args.alt, args.dash_speed), flush=True)
 
         min_d = min(dists) if dists else 999.0
         if min_d <= args.attack_range:
@@ -165,15 +190,17 @@ def main():
     pc.add_argument("--lat", type=float, required=True, help="Standoff rally latitude")
     pc.add_argument("--lon", type=float, required=True, help="Standoff rally longitude")
     pc.add_argument("--alt", type=int, default=38000, help="Cruise altitude in feet")
-    pc.add_argument("--speed", type=int, default=459, help="Leader cruise speed in knots")
+    pc.add_argument("--speed", type=int, default=459, help="Cruise speed in knots")
+    pc.add_argument("--keep-formations", action="store_true", help="Leave wingmen in formation instead of detaching each jet")
 
-    ps = sub.add_parser("sync", help="Fuel-safe differential speed sync across strike leaders")
-    ps.add_argument("--leaders", required=True, help="Comma-separated leader IDs from lead to trail")
-    ps.add_argument("--slow", type=int, default=380, help="Lead flight holding speed (kts)")
-    ps.add_argument("--fast", type=int, default=459, help="Trailing flight catch-up speed (kts)")
+    ps = sub.add_parser("sync", help="Fuel-safe differential speed sync across strike jets/leaders")
+    ps.add_argument("--leaders", "--units", dest="leaders", required=True, help="Comma-separated unit/leader IDs from lead to trail")
+    ps.add_argument("--slow", type=int, default=380, help="Lead holding speed (kts)")
+    ps.add_argument("--fast", type=int, default=459, help="Trailing catch-up speed (kts)")
+    ps.add_argument("--keep-formations", action="store_true", help="Do not pass detach=true on speed updates")
 
     pd = sub.add_parser("dive", help="Synchronized steep dive to wave-top & stealth dash to attack range")
-    pd.add_argument("--leaders", required=True, help="Comma-separated strike leader IDs")
+    pd.add_argument("--leaders", "--units", dest="leaders", required=True, help="Comma-separated strike unit/leader IDs")
     pd.add_argument("--lat", type=float, required=True, help="Target area latitude")
     pd.add_argument("--lon", type=float, required=True, help="Target area longitude")
     pd.add_argument("--alt", type=int, default=100, help="Wave-top ingress altitude in feet")
@@ -183,6 +210,7 @@ def main():
     pd.add_argument("--attack-range", type=float, default=20.0, help="Range (nm) to drop to x1")
     pd.add_argument("--watch-speed", type=int, default=2, help="Compression during dive/ingress outside attack range")
     pd.add_argument("--radar-lead", action="store_true", help="Turn first leader's radar ON at --attack-range")
+    pd.add_argument("--keep-formations", action="store_true", help="Keep welded air formations instead of detaching each jet")
     pd.add_argument("--timeout", type=int, default=120, help="Max real seconds to monitor dive")
 
     pr = sub.add_parser("rtb-clear", help="Safely RTB Winchester bombers at high-alt cruise")

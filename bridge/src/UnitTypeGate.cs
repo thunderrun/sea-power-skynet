@@ -97,7 +97,7 @@ namespace SeaPowerAgentBridge
             "speed", "telegraph", "course", "move", "vertical", "altitude", "attack", "engage", "fire",
             "sonobuoy", "identify", "emcon", "radar", "sonar", "towed", "dip_sonar", "ecm",
             "masts", "cut_wires", "cavitation", "launch", "recover",
-            "abort", "rearm", "ceasefire", "rtb", "waypointClear"
+            "abort", "rearm", "ceasefire", "rtb", "waypointClear", "detach"
         };
 
         // How many times the gate itself failed. Refuse() fails OPEN (returns null) so a
@@ -373,6 +373,7 @@ namespace SeaPowerAgentBridge
                 case "ceasefire":
                 case "rtb":
                 case "waypointClear":
+                case "detach":
                     return Platforms;
 
                 default:
@@ -424,6 +425,7 @@ namespace SeaPowerAgentBridge
                 case "ceasefire":
                 case "rtb":
                 case "waypointClear":
+                case "detach":
                     return "any commandable platform";
                 default:
                     return "op not covered by this gate";

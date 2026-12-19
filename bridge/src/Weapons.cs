@@ -1093,6 +1093,44 @@ namespace SeaPowerAgentBridge
             };
         }
 
+        internal static JToken RadarsOn(ObjectBase unit)
+        {
+            if (unit == null) return JValue.CreateNull();
+            try
+            {
+                object equipment = GameReflect.Member(unit, "_obp");
+                if (equipment == null) return JValue.CreateNull();
+                JObject air = SensorBank(equipment, "_airSearchRadars") as JObject;
+                JObject surface = SensorBank(equipment, "_surfaceSearchRadars") as JObject;
+                int airReadable = air != null ? Int(air["readable"], 0) : 0;
+                int surfaceReadable = surface != null ? Int(surface["readable"], 0) : 0;
+                if (airReadable <= 0 && surfaceReadable <= 0) return JValue.CreateNull();
+                int airOn = air != null ? Int(air["on"], 0) : 0;
+                int surfaceOn = surface != null ? Int(surface["on"], 0) : 0;
+                return new JValue(airOn > 0 || surfaceOn > 0);
+            }
+            catch (Exception)
+            {
+                return JValue.CreateNull();
+            }
+        }
+
+        internal static void SyncRadarFlags(ObjectBase unit, bool on)
+        {
+            if (unit == null) return;
+            try
+            {
+                object equipment = GameReflect.Member(unit, "_obp");
+                JObject air = equipment != null ? SensorBank(equipment, "_airSearchRadars") as JObject : null;
+                JObject surface = equipment != null ? SensorBank(equipment, "_surfaceSearchRadars") as JObject : null;
+                if (air == null || Int(air["fitted"], 0) > 0)
+                    SetFlag(unit, "IsAirSearchRadarsOn", on);
+                if (surface == null || Int(surface["fitted"], 0) > 0)
+                    SetFlag(unit, "IsSurfaceSearchRadarsOn", on);
+            }
+            catch (Exception) { }
+        }
+
         private static JToken SensorBank(object equipment, string member)
         {
             IList systems = GameReflect.Member(equipment, member) as IList;

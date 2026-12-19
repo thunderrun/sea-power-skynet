@@ -291,6 +291,64 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
             window = src[match.start():match.start() + 120]
             self.assertIn('["executed"] = false;', window)
 
+    def test_detach_clear_radar_and_launch_resolution_invariants(self):
+        api_src = (ROOT / "src" / "Api.cs").read_text(encoding="utf-8")
+        ext_src = (ROOT / "src" / "Extensions.cs").read_text(encoding="utf-8")
+        wpn_src = (ROOT / "src" / "Weapons.cs").read_text(encoding="utf-8")
+        gate_src = (ROOT / "src" / "UnitTypeGate.cs").read_text(encoding="utf-8")
+
+        # AllowedFieldsFor covers clear/detach on move/course, detach on speed, and detach op
+        self.assertIn('if (op == "speed") return new string[] { "knots", "detach" };', api_src)
+        self.assertIn('if (op == "course") return new string[] { "degrees", "nm", "height_state", "clear", "detach" };', api_src)
+        self.assertIn('if (op == "move") return new string[] { "lat", "lon", "height_state", "clear", "detach" };', api_src)
+        self.assertIn('if (op == "detach") return new string[0];', api_src)
+
+        # Own-unit radarsOn readback AND explicit nulling in redacted branch
+        self.assertIn('o["radarsOn"] = SeaPowerAgentBridge.Weapons.RadarsOn(u);', api_src)
+        redacted_pos = api_src.index('o["emcon"] = null;')
+        self.assertIn('o["radarsOn"] = null;', api_src[redacted_pos:redacted_pos + 80])
+
+        # Radar on clears EMCON locally and syncs flags
+        radar_pos = api_src.index('else if (op == "radar")')
+        radar_block = api_src[radar_pos:radar_pos + 600]
+        self.assertIn("u.setEMCON(false, false);", radar_block)
+        self.assertIn("SeaPowerAgentBridge.Weapons.SyncRadarFlags(u, on);", radar_block)
+
+        # Launch resolves displayName/fileName and counts blocking PendingLaunchTasks
+        self.assertIn("ResolveDeckAircraftFileName(", api_src)
+        self.assertIn('o["pendingLaunchTasks"] = pendingCount;', api_src)
+        self.assertIn('o["aircraftResolved"] = resolvedAircraft;', api_src)
+
+        # Extensions, Weapons, and UnitTypeGate helpers
+        self.assertIn("internal static bool DetachUnitIfInFormation(", ext_src)
+        self.assertIn("internal static JObject DetachCommand(", ext_src)
+        self.assertIn("internal static JToken RadarsOn(", wpn_src)
+        self.assertIn("internal static void SyncRadarFlags(", wpn_src)
+        self.assertIn('"detach"', gate_src)
+
+    def test_mcp_detach_and_clear_detach_forwarding(self):
+        self.assertIn("sp_detach", mcp_server.TOOLS_BY_NAME)
+        self.assertTrue(api_catalog.tactical_wildcard("sp_detach"))
+        self.assertFalse(api_catalog.is_read_only("sp_detach", {}))
+        bridge = _fake_bridge()
+        ticket_api.guard(_ticket(["unit:101"]), "sp_detach", {"unit_id": 101}, bridge)
+
+        with mock.patch.object(mcp_server, "call", return_value={"ok": True}) as m_call:
+            mcp_server.TOOLS_BY_NAME["sp_detach"]["handler"]({"unit_id": 101})
+            mcp_server.TOOLS_BY_NAME["sp_set_speed"]["handler"]({"unit_id": 101, "knots": 420, "detach": True})
+            mcp_server.TOOLS_BY_NAME["sp_set_course"]["handler"]({"unit_id": 101, "degrees": 270, "clear": True, "detach": True})
+            mcp_server.TOOLS_BY_NAME["sp_move_to"]["handler"]({"unit_id": 101, "lat": -51.8, "lon": -58.2, "clear": True, "detach": True})
+
+        self.assertEqual(
+            m_call.call_args_list,
+            [
+                mock.call("POST", "/units/101/detach", {}),
+                mock.call("POST", "/units/101/speed", {"knots": 420.0, "detach": True}),
+                mock.call("POST", "/units/101/course", {"degrees": 270.0, "clear": True, "detach": True}),
+                mock.call("POST", "/units/101/move", {"lat": -51.8, "lon": -58.2, "clear": True, "detach": True}),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

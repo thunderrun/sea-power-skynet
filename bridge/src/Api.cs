@@ -1594,6 +1594,7 @@ namespace SeaPowerAgentBridge
                 o["maxForwardKnots"] = u.MaxForwardSpeedInKnots;
                 o["maxForwardSubmergedKnots"] = u.MaxForwardSpeedSubmergedInKnots;
                 o["emcon"] = SafeStr(Rx(u, "Emcon"));
+                o["radarsOn"] = SeaPowerAgentBridge.Weapons.RadarsOn(u);
                 o["altitude"] = SafeNum(Rx(u, "Altitude"));
                 o["hasWaypoints"] = u.HasWaypoints();
                 o["waypointCount"] = u.GetNumberOfWaypoints();
@@ -1611,6 +1612,7 @@ namespace SeaPowerAgentBridge
                 o["maxForwardKnots"] = null;
                 o["maxForwardSubmergedKnots"] = null;
                 o["emcon"] = null;
+                o["radarsOn"] = null;
                 // altitude is re-nulled explicitly rather than trusted to survive from UnitJson:
                 // the reviewer's blocker was exactly an altitude write that landed after the
                 // redaction, and "the other function already nulled it" is the kind of assumption
@@ -2321,12 +2323,12 @@ private static bool IsRefused(JToken result)
         // else is a caller mistake and must not reach a native call.
         private static string[] AllowedFieldsFor(string op)
         {
-            if (op == "speed") return new string[] { "knots" };
+            if (op == "speed") return new string[] { "knots", "detach" };
             // PR3: telegraph now runs through UnitControl, which supports validate_only. The old
             // single-field entry would have rejected the dry run at the shared gate.
             if (op == "telegraph") return new string[] { "telegraph", "validate_only" };
-            if (op == "course") return new string[] { "degrees", "nm", "height_state" };
-            if (op == "move") return new string[] { "lat", "lon", "height_state" };
+            if (op == "course") return new string[] { "degrees", "nm", "height_state", "clear", "detach" };
+            if (op == "move") return new string[] { "lat", "lon", "height_state", "clear", "detach" };
             if (op == "vertical") return new string[] { "mode", "meters", "preset", "update_waypoints", "index", "allow_beyond_measured" };
             if (op == "attack") return new string[] { "target", "ammo", "shots", "force", "allow_neutral", "auto_ammo", "validate_only" };
             if (op == "engage") return new string[] { "track_id", "target", "ammo", "formation", "simple", "append", "ammo_type", "salvo", "allow_neutral", "allow_unknown", "force", "validate_only" };
@@ -2363,6 +2365,7 @@ private static bool IsRefused(JToken result)
             if (op == "ecm") return new string[] { "action", "target", "lat", "lon", "validate_only" };
             if (op == "rtb") return new string[0];
             if (op == "waypointClear") return new string[0];
+            if (op == "detach") return new string[0];
             return null; // unknown op - the dispatch switch reports it
         }
 
@@ -2509,6 +2512,7 @@ private static bool IsRefused(JToken result)
                 // Pure-data ceiling covers supersonic aircraft; surface/sub hulls are bounded
                 // to -10..80 knots once the unit type is resolved in UnitCommand.
                 ReqFloatIn(req, "knots", 0f, -10f, 2500f);
+                ReqBool(req, "detach", false);
             }
             else if (op == "course")
             {
@@ -2516,6 +2520,8 @@ private static bool IsRefused(JToken result)
                 ReqFloat(req, "degrees", 0f);              // any heading is valid, it wraps
                 ReqFloatIn(req, "nm", 60f, 0.01f, 10000f);
                 ValidateHeightState(req, "height_state");
+                ReqBool(req, "clear", false);
+                ReqBool(req, "detach", false);
             }
             else if (op == "telegraph")
             {
@@ -2530,6 +2536,8 @@ private static bool IsRefused(JToken result)
                 ReqFloatIn(req, "lat", 0f, -90f, 90f);
                 ReqFloatIn(req, "lon", 0f, -180f, 180f);
                 ValidateHeightState(req, "height_state");
+                ReqBool(req, "clear", false);
+                ReqBool(req, "detach", false);
             }
             else if (op == "vertical")
             {
@@ -2886,6 +2894,7 @@ private static bool IsRefused(JToken result)
             }
             if (op == "engage") return Extensions.EngageCommand(u, req);
             if (op == "identify") return Extensions.IdentifyCommand(u, req);
+            if (op == "detach") return Extensions.DetachCommand(u);
             if (op == "masts") return Extensions.SubmarineMasts(u, req);
             if (op == "cut_wires") return Extensions.SubmarineCutWires(u, req);
             if (op == "cavitation") return Extensions.SubmarineCavitation(u, req);
@@ -2927,6 +2936,7 @@ private static bool IsRefused(JToken result)
             {
                 RequireField(req, "speed", "knots");
                 float knots = ReqFloat(req, "knots", 0f);
+                bool detach = ReqBool(req, "detach", false);
                 bool isAir = SafeFlag(u, "air");
                 if (!isAir && knots > 80f)
                     throw new ApiException(400, "out_of_range",
@@ -2934,16 +2944,22 @@ private static bool IsRefused(JToken result)
                 if (isAir && knots < 0f)
                     throw new ApiException(400, "out_of_range",
                         "'knots' for aircraft must be >= 0, got " + knots, false);
+                bool detached = detach ? Extensions.DetachUnitIfInFormation(u) : false;
                 ConstantSpeed speedOrder = new ConstantSpeed(knots, u);
                 u.SetSpeedCommand(ref speedOrder);
                 o["action"] = "speed";
                 o["knots"] = knots;
+                o["detached"] = detached;
             }
             else if (op == "course")
             {
                 RequireField(req, "course", "degrees");
                 float deg = ReqFloat(req, "degrees", 0f);
                 float nm = ReqFloat(req, "nm", 60f);
+                bool clear = ReqBool(req, "clear", false);
+                bool detach = ReqBool(req, "detach", false);
+                bool detached = detach ? Extensions.DetachUnitIfInFormation(u) : false;
+                if (clear) u.RemoveWaypoints();
                 GeoPosition here = GetGeo(u);
                 GeoPosition dest = here.GeoOffsetByDistanceOnHeading(nm, deg);
                 // setOrder() only mutates CurrentOrder (display) and never reaches
@@ -2958,6 +2974,8 @@ private static bool IsRefused(JToken result)
                 o["nm"] = nm;
                 o["dest"] = dest.Latitude + "," + dest.Longitude;
                 o["heightState"] = HeightStateFrom(req).ToString();
+                o["cleared"] = clear;
+                o["detached"] = detached;
             }
             else if (op == "move")
             {
@@ -2966,12 +2984,18 @@ private static bool IsRefused(JToken result)
                 float lat = ReqFloat(req, "lat", float.NaN);
                 float lon = ReqFloat(req, "lon", float.NaN);
                 if (float.IsNaN(lat) || float.IsNaN(lon)) throw new ApiException(400, "bad_number", "move requires finite lat and lon", false);
+                bool clear = ReqBool(req, "clear", false);
+                bool detach = ReqBool(req, "detach", false);
+                bool detached = detach ? Extensions.DetachUnitIfInFormation(u) : false;
+                if (clear) u.RemoveWaypoints();
                 GeoPosition dest = new GeoPosition((double)lat, (double)lon, 0.0);
                 u.setWaypointTask(dest, "agent", HeightStateFrom(req));
                 o["action"] = "move";
                 o["lat"] = lat;
                 o["lon"] = lon;
                 o["heightState"] = HeightStateFrom(req).ToString();
+                o["cleared"] = clear;
+                o["detached"] = detached;
             }
             else if (op == "attack")
             {
@@ -3577,10 +3601,20 @@ private static bool IsRefused(JToken result)
             else if (op == "radar")
             {
                 bool on = ReqBool(req, "on", true);
-                if (on) u.EnableAllRadars(true);
-                else u.DisableAllRadars();
+                if (on)
+                {
+                    u.setEMCON(false, false);
+                    u.EnableAllRadars(true);
+                }
+                else
+                {
+                    u.DisableAllRadars();
+                }
+                SeaPowerAgentBridge.Weapons.SyncRadarFlags(u, on);
                 o["action"] = "radar";
                 o["on"] = on;
+                o["radarsOn"] = SeaPowerAgentBridge.Weapons.RadarsOn(u);
+                o["emcon"] = SafeStr(Rx(u, "Emcon"));
             }
             else if (op == "sonar")
             {
@@ -3640,28 +3674,60 @@ private static bool IsRefused(JToken result)
                 else
                 {
                     // Exact path: fileName must match VehicleTypeOnBoard._fileName byte for byte
-                    // (the game compares with String.op_Inequality, an ordinal compare).
+                    // (the game compares with String.op_Inequality, an ordinal compare). Resolve
+                    // case-insensitive fileName or unique DisplayName (e.g. "FRS.1" -> "rn_frs1").
+                    string matchedDisplayName;
+                    JArray availableAircraft;
+                    string resolvedAircraft = ResolveDeckAircraftFileName(deck, aircraft, out matchedDisplayName, out availableAircraft);
                     o["selectionPath"] = "exact file name (5-argument FlightDeckLaunchUnit)";
+                    o["aircraftResolved"] = resolvedAircraft;
+                    if (matchedDisplayName != null) o["aircraftDisplayNameMatched"] = matchedDisplayName;
                     SeaPower.LaunchTaskParameters ltp = new SeaPower.LaunchTaskParameters();
                     SetMember(ltp, "_missionType", ParseMissionType(missionName));
                     if (launchCount > 0) SetMember(ltp, "_launchCount", launchCount);
                     SetMember(ltp, "_fromScript", true);
                     o["launchCount"] = launchCount;
 
-                    object[] args = new object[] { aircraft, ltp, loadout, requireExact, squadron };
+                    object[] args = new object[] { resolvedAircraft, ltp, loadout, requireExact, squadron };
                     object ret = InvokeN(u, "FlightDeckLaunchUnit",
                         new Type[] { typeof(string), typeof(SeaPower.LaunchTaskParameters), typeof(string), typeof(bool), typeof(string) },
                         args);
                     ok = ret is bool && (bool)ret;
+                    if (!ok)
+                    {
+                        o["availableAircraft"] = availableAircraft;
+                        int pendingCount = CountPendingLaunchTasks(u);
+                        o["pendingLaunchTasks"] = pendingCount;
+                    }
                 }
 
                 o["ok"] = ok;
                 o["accepted"] = ok;
                 if (!ok)
                 {
-                    o["why"] = "the game returned false: the airframe/loadout is not on board, the loadout"
-                             + " could not be matched (require_exact_loadout=true makes a miss fatal),"
-                             + " or Globals._cheatFlightDeckAmmo is off so createLaunchTask returns null";
+                    string why = "the game returned false: the airframe/loadout is not on board, the loadout"
+                               + " could not be matched (require_exact_loadout=true makes a miss fatal),"
+                               + " or Globals._cheatFlightDeckAmmo is off so createLaunchTask returns null";
+                    JArray avail = o["availableAircraft"] as JArray;
+                    if (avail != null && avail.Count > 0)
+                    {
+                        List<string> labels = new List<string>();
+                        for (int i = 0; i < avail.Count; i++)
+                        {
+                            JObject item = avail[i] as JObject;
+                            if (item == null) continue;
+                            string fn = item["fileName"] != null ? item["fileName"].ToString() : "";
+                            string dn = item["displayName"] != null ? item["displayName"].ToString() : "";
+                            string num = item["number"] != null ? item["number"].ToString() : "0";
+                            labels.Add(fn + " (" + dn + ", n=" + num + ")");
+                        }
+                        if (labels.Count > 0)
+                            why = why + ". On board: " + string.Join(", ", labels.ToArray());
+                    }
+                    int pendingCount = o["pendingLaunchTasks"] != null ? (int)o["pendingLaunchTasks"] : 0;
+                    if (pendingCount > 0)
+                        why = why + ". " + pendingCount + " pre-staged PendingLaunchTask(s) may be blocking launch; clear via POST /units/" + id + "/abort";
+                    o["why"] = why;
                 }
                 o["airborneAfter"] = CountAirborne(u);
                 o["confirmation"] = "submitted";
@@ -4471,6 +4537,80 @@ private static bool IsRefused(JToken result)
         // One airgroup entry: SeaPower.VehicleTypeOnBoard. _fileName has no public property,
         // so the private field is read directly. clrType is emitted so an unexpected element
         // shape shows up as such instead of silently producing a row of nulls.
+        private static string ResolveDeckAircraftFileName(
+            object deck,
+            string requested,
+            out string matchedDisplayName,
+            out JArray availableAircraft)
+        {
+            matchedDisplayName = null;
+            availableAircraft = new JArray();
+            if (deck == null || string.IsNullOrEmpty(requested)) return requested;
+
+            List<object> boardList = Seq(Member(deck, "_vehiclesOnBoard"));
+            string exactMatch = null;
+            string ciMatch = null;
+            string ciDisplay = null;
+            int ciMatches = 0;
+
+            for (int i = 0; i < boardList.Count; i++)
+            {
+                object vt = boardList[i];
+                if (vt == null) continue;
+                string fn = SafeStr(Member(vt, "_fileName"));
+                string dn = SafeStr(Member(vt, "DisplayName"));
+                JToken num = SafeNum(Member(vt, "Numbers"));
+
+                JObject row = new JObject();
+                row["fileName"] = fn;
+                row["displayName"] = dn;
+                row["number"] = num;
+                availableAircraft.Add(row);
+
+                if (fn != null && string.Equals(fn, requested, StringComparison.Ordinal))
+                    exactMatch = fn;
+
+                bool fnCi = fn != null && string.Equals(fn, requested, StringComparison.OrdinalIgnoreCase);
+                bool dnCi = dn != null && string.Equals(dn, requested, StringComparison.OrdinalIgnoreCase);
+                if (fnCi || dnCi)
+                {
+                    ciMatches++;
+                    ciMatch = fn;
+                    if (dnCi && !fnCi) ciDisplay = dn;
+                }
+            }
+
+            if (exactMatch != null) return exactMatch;
+            if (ciMatches == 1 && !string.IsNullOrEmpty(ciMatch))
+            {
+                matchedDisplayName = ciDisplay;
+                return ciMatch;
+            }
+            return requested;
+        }
+
+        private static int CountPendingLaunchTasks(ObjectBase u)
+        {
+            int count = 0;
+            try
+            {
+                JObject dt = DeckTasks(u);
+                JArray tasks = dt != null ? dt["tasks"] as JArray : null;
+                if (tasks == null) return 0;
+                for (int i = 0; i < tasks.Count; i++)
+                {
+                    JObject t = tasks[i] as JObject;
+                    if (t == null) continue;
+                    string clr = t["clrType"] != null ? t["clrType"].ToString() : "";
+                    bool cancelled = t["cancelled"] != null && t["cancelled"].Type == JTokenType.Boolean && (bool)t["cancelled"];
+                    if (!cancelled && string.Equals(clr, "PendingLaunchTask", StringComparison.Ordinal))
+                        count++;
+                }
+            }
+            catch (Exception) { }
+            return count;
+        }
+
         private static JObject AircraftTypeJson(object vt)
         {
             JObject a = new JObject();

@@ -14,6 +14,7 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - **Track Filtering Traps (`GET /tracks`)**:
   - A track number alone does not establish allegiance. Keep friendly classifications from the player log. Older builds labeled allied UK06 transports and helicopters as Enemy. Treat conflicts as protected until resolved. The corrected bridge reports allied tracks as Friendly.
   - Passive bearing-only sonar contacts have `lat: null, lon: null`. Always guard distance functions against `None` before computing ranges!
+  - Dead or cached land ghosts report `detectedTrackHasComponent: false` and `selfCached: true` on `GET /tracks` — filter those out when selecting live bombardment or strike targets (keep them only when inspecting historical plots).
 - **Own-Unit Damage, Fires, Flooding & Fuel (`GET /units` and `GET /units/{id}`)**:
   - Own units (`mine == true`) expose `integrityPercent`, `damagePercent`, `floodingPercent`, `fireCount`, `isSinking`, `immobile`, and `fuelPercent` on both `GET /units` and `GET /units/{id}`, plus full `damage` (`capsized`, `lastInflictedDamage`, `fires[]`, `systemsTotal`, `systemsDamaged`, `systemsDestroyed`, `damagedSystems[]`) and `fuel` (`currentFuelKg`, `maxFuelKg`, `enduranceSeconds`, `rangeKm`) objects on `GET /units/{id}`. (Foreign hulls keep all of these `null`.)
   - `fireCount` reports only **active** compartment fires (not pre-allocated compartment slot count). Always monitor `damagePercent > 0`, `fireCount > 0`, `floodingPercent > 0`, `isSinking`, `immobile`, and `orderText == "Drifting"` — never rely solely on `destroyed == true`, because a burning or crippled ship remains `destroyed: false` while afloat.
@@ -32,14 +33,15 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - Leave end-of-mission debriefs and choice dialogs open for inspection.
 
 ## 3. Movement, Waypoints, and Surface Steering
-- **`move` and `course` APPEND waypoints**:
-  - `POST /units/{id}/move {"lat": ..., "lon": ..., "height_state": "NoChange"|"VeryLow"|"Low"|...}`
-  - `POST /units/{id}/course {"degrees": ..., "nm": ...}`
-  - If a ship or aircraft already has a mission waypoint, `move`/`course` appends behind it and the unit will keep following its old heading until that waypoint finishes.
-  - **Fix**: Always call `POST /units/{id}/waypointClear {}` immediately before `move` or `course` when changing direction immediately.
-- **Formations**:
-  - `move`, `course`, and `speed` do **not** accept `"formation": true` (returns 400 `unknown_field`).
-  - Send `waypointClear`, `move`, `course`, `telegraph`, and `speed` to the formation leader (`formationLeader: true`). Do **not** send individual `move` commands to wingmen unless you intentionally want them to break formation.
+- **`move`, `course`, and `speed` Atomic Clear & Detach**:
+  - `POST /units/{id}/move {"lat": ..., "lon": ..., "height_state": "NoChange"|"VeryLow"|"Low"|..., "clear": true, "detach": true}`
+  - `POST /units/{id}/course {"degrees": ..., "nm": ..., "clear": true, "detach": true}`
+  - `POST /units/{id}/speed {"knots": ..., "detach": true}`
+  - Without `"clear": true`, `move`/`course` append behind existing waypoints (so the unit keeps following its old heading until that waypoint finishes). Without `"detach": true`, ordering a wingman fights `In Formation`.
+- **Standalone Detach & Formation Edits**:
+  - `POST /units/{id}/detach {}` (MCP: `sp_detach`) cleanly detaches a wingman or member from its formation so jets/ships act independently.
+  - `POST /formations/edit` supports `"action": "break" | "rejoin" | "swap_leader" | "move_station" | "set_spacing"` for deliberate formation restructuring.
+  - `move`, `course`, and `speed` do **not** accept `"formation": true` (returns 400 `unknown_field`). Send formation-wide moves to the leader (`formationLeader: true`), or detach units individually first.
 - **Ship Speed & Torpedo Evasion Steering**:
   - `POST /units/{id}/telegraph {"telegraph": 5}` (notches `-1..5`) reliably commands Flank speed on ship formations.
   - `POST /units/{id}/heading` sets rudder only and can be overridden by active mission waypoints during torpedo evasion. Always use `POST /units/{id}/waypointClear {}` + `POST /units/{id}/move` for immediate evasive turns.
@@ -57,7 +59,8 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 
 ## 5. Sensors, ROE, Identify, Engage, and Exact Field Names
 - **Sensor & Quantity Field Cheat Sheet (Avoid HTTP 400 Traps!)**:
-  - `emcon`, `radar`, `sonar`: `{"on": true|false}` (**not** `enabled` or `emcon`).
+  - `emcon`, `radar`, `sonar`: `{"on": true|false}` (**not** `enabled` or `emcon`). `POST /units/{id}/radar {"on": true}` clears local EMCON on that unit (without affecting formation mates) and syncs the UI radar flags; `GET /units/{id}` exposes actual hardware **`radarsOn`** (`true`/`false`/`null`) alongside `emcon`.
+  - `radars` (per-role control): `POST /units/{id}/radars {"role": "air"|"surface"|"all", "state": "on"|"off"|"toggle", "formation": false}`.
   - `engage`: `{"track_id": T, "ammo": "...", "salvo": N, "allow_unknown": true, "append": true}` (**`salvo`**, **not** `shots`!).
   - `attack` (identified `objectId`): `{"target": objId, "ammo": "...", "shots": N}` (**`shots`**, **not** `salvo`!).
   - `fire` (position fire): `{"lat": ..., "lon": ..., "ammo": "...", "shots": N}`.
@@ -84,7 +87,7 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 
 ## 6. Carrier Flight Deck Operations
 - **Inspect Deck**: `GET /units/{carrier}/deck` gives exact `fileName` (e.g. `rn_frs1`), ready `number`, and available `loadouts`; `GET /units/{carrier}/decktasks` shows `Preparing to Launch`, `Ready to Launch`, `Launching`, `Landing`, `RTB`, and `Servicing` (`CoolDownTask`) with remaining countdowns in `info`.
-- **Launch**: `POST /units/{carrier}/launch {"aircraft": "rn_frs1", "loadout": "Strike", "launch_count": 2}` (field is `launch_count`, **not** `count`).
+- **Launch**: `POST /units/{carrier}/launch {"aircraft": "rn_frs1", "loadout": "Strike", "launch_count": 1}` (field is `launch_count`, **not** `count`). The bridge resolves exact `fileName` or unique `displayName` (e.g. `"FRS.1"` -> `"rn_frs1"`, returned in `aircraftResolved`), and on failure reports `availableAircraft` plus `pendingLaunchTasks` so frozen pre-staged deck tasks are obvious.
   - Launches are asynchronous (`confirmation: "submitted"`); poll `GET /units` for newly spawned airborne aircraft.
 - **Recall / RTB**:
   - `POST /units/{aircraft}/rtb {}` is much more reliable than `POST /units/{carrier}/recover` for recalling individual aircraft.

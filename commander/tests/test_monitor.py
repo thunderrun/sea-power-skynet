@@ -244,6 +244,85 @@ class MonitorTests(unittest.TestCase):
         ops.restore_speed(ops.DEFAULT_BASE)
         self.assertEqual(self.posts, [("/time", {"paused": False, "compression": 1})])
 
+    def test_foreign_tracks_filters_dead_cached_ghosts(self):
+        tracks = [
+            dict(trackId=7001, side="Enemy", detectedTrackHasComponent=True, selfCached=False),
+            dict(trackId=7002, side="Unknown", detectedTrackHasComponent=False, selfCached=True),
+            dict(trackId=7003, side="Enemy"),  # minimal fixture without component flags stays included
+        ]
+        state = {}
+        self.assertEqual([t["trackId"] for t in ops.foreign_tracks(tracks, [], state)], [7001, 7003])
+        self.assertEqual(
+            [t["trackId"] for t in ops.foreign_tracks(tracks, [], state, include_inactive=True)],
+            [7001, 7002, 7003],
+        )
+
+    def test_engage_fast_closer_assigns_one_idle_fighter_per_bandit_and_detaches(self):
+        f1 = dict(id=201, name="Blue 1", mine=True, air=True, lat=-51.80, lon=-58.20,
+                  formationWingman=False, orderText="Loitering")
+        f2 = dict(id=202, name="Blue 2", mine=True, air=True, lat=-51.81, lon=-58.21,
+                  formationWingman=True, orderText="In Formation")
+        f3 = dict(id=203, name="Blue 3", mine=True, air=True, lat=-51.79, lon=-58.19,
+                  formationWingman=False, orderText="Engage Air Contact 7099")
+        self.responses["/units/201/ammo"] = {"ammo": {"usn_aim-9l": 2}}
+        self.responses["/units/202/ammo"] = {"ammo": {"usn_aim-9l": 2}}
+        self.responses["/units/203/ammo"] = {"ammo": {"usn_aim-9l": 2}}
+
+        claimed = set()
+        tactical._engage_fast_closer(
+            ops.DEFAULT_BASE, 7034, -51.85, -58.30, [], [f1, f2, f3], 32.0,
+            claimed_fighters=claimed, independent_jets=True,
+        )
+        tactical._engage_fast_closer(
+            ops.DEFAULT_BASE, 7035, -51.86, -58.31, [], [f1, f2, f3], 32.0,
+            claimed_fighters=claimed, independent_jets=True,
+        )
+        self.assertEqual(claimed, {201, 202})
+        self.assertEqual(
+            self.posts,
+            [
+                ("/units/202/detach", {}),
+                ("/units/202/engage", {"track_id": 7034, "allow_unknown": True}),
+                ("/units/201/engage", {"track_id": 7035, "allow_unknown": True}),
+            ],
+        )
+
+    def test_auto_cap_detaches_wingman_unless_keep_formations(self):
+        wing = dict(id=302, name="Black 2", className="FRS.1", mine=True, air=True,
+                    destroyed=False, hasControl=True, altitude=500, formationWingman=True)
+        self.responses["/units"]["units"] = [self.ship, wing]
+        self.responses["/units/302"] = wing
+        self.responses["/units/302/ammo"] = {"ammo": {"usn_aim-9l": 2}}
+
+        argv = ["watch", "1", "--state-file", self.path, "--auto-cap", "--cap-alt", "12000"]
+        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+            tactical.main()
+        self.assertIn(("/units/302/detach", {}), self.posts)
+
+        self.posts.clear()
+        p2 = str(Path(self.path).with_name("watch_keep.json"))
+        argv2 = ["watch", "1", "--state-file", p2, "--auto-cap", "--keep-formations", "--cap-alt", "12000"]
+        with patch.object(sys, "argv", argv2), redirect_stdout(io.StringIO()):
+            tactical.main()
+        self.assertNotIn(("/units/302/detach", {}), self.posts)
+
+    def test_strike_wave_config_controls_wingman_individually_by_default(self):
+        self.responses["/units/401"] = dict(id=401, name="Red 1", formationWingman=False)
+        self.responses["/units/402"] = dict(id=402, name="Red 2", formationWingman=True)
+        argv = ["wave", "config", "--units", "401,402", "--lat", "-49.0", "--lon", "-60.0", "--alt", "38000", "--speed", "450"]
+        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+            wave.main()
+        self.assertIn(("/units/402/detach", {}), self.posts)
+        self.assertIn(("/units/402/move", {"lat": -49.0, "lon": -60.0, "clear": True, "detach": True}), self.posts)
+        self.assertIn(("/units/402/speed", {"knots": 450, "detach": True}), self.posts)
+
+        self.posts.clear()
+        argv_keep = argv + ["--keep-formations"]
+        with patch.object(sys, "argv", argv_keep), redirect_stdout(io.StringIO()):
+            wave.main()
+        self.assertNotIn(("/units/402/detach", {}), self.posts)
+        self.assertFalse(any(path == "/units/402/move" for path, _ in self.posts))
+
 
 if __name__ == "__main__":
     unittest.main()

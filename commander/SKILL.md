@@ -30,7 +30,8 @@ Play *Sea Power* through the local HTTP bridge (`http://127.0.0.1:19080`). Use t
    - Verify `GET /ping` returns `build.staleDll == false`. Record the starting ship roster and damage. Refresh IDs and the roster after a load, a change in `worldGeneration`, or a reset of `missionSeconds`.
    - Recheck a missing ship at `GET /units/{id}` using its previously recorded own ID. Report confirmed losses separately from unresolved disappearances. A missing ship has no current health reading. Aircraft can disappear normally on landing.
    - Read **all** main and optional objectives at mission start! Whenever an optional objective specifies *"before completing X"* (e.g., UK04 sinking blockade runners and destroying the observation post before completing the Goose Green gun strike), strictly complete the optional objectives first so the main objective does not end the mission prematurely.
-   - Remember that `POST /units/{id}/move` appends waypoints; call `POST /units/{id}/waypointClear {}` first whenever redirecting ships or aircraft immediately.
+   - **Independent Single-Jet Control (No Welded Formations)**: Launch aircraft individually (`launch_count: 1`) **or** immediately detach every wingman on takeoff (`POST /units/{id}/detach {}`, `POST /formations/edit {"action": "break", "unit_id": id}`, or `move {"clear": true, "detach": true}`). Assign **1 armed fighter per distinct bandit** (preventing idle wingmen and friendly-fire AIM-9L hits), and recall Winchester/Bingo jets individually without dragging their partner off station.
+   - Remember that `POST /units/{id}/move` and `course` append waypoints unless `"clear": true` is passed (or `POST /units/{id}/waypointClear {}` is called first).
 
 ## Linear-Campaign Setup via Bridge
 When starting from the `linear-campaign` screen (or loading a campaign `.sav`):
@@ -54,10 +55,11 @@ When starting from the `linear-campaign` screen (or loading a campaign `.sav`):
 
 ### Phase 1 — Air Superiority First
 Defeat incoming enemy strike and fighter waves **before** launching vulnerable bombing packages:
-- Launch CAP fighters (`AirToAir`), immediately set `weapon_status: "free"`, `radar: true`, and `10,000–12,000 ft`.
+- Launch CAP fighters (`AirToAir`) individually (`launch_count: 1`) or detach every wingman immediately after launch (`POST /units/{id}/detach {}`), then set `weapon_status: "free"`, `radar: true`, and `10,000–12,000 ft`.
 - Never commit fighters outnumbered head-on into longer-range BVR enemies; pull bandits into friendly SAM envelopes and engage with numerical superiority.
+- Assign **1 uncommitted armed fighter per distinct bandit** (avoid double-committing two fighters onto the same close target, which causes idle wingmen and friendly-fire AIM-9L hits).
 - Use `POST /units/{id}/engage {"track_id": T, "allow_unknown": true}` immediately on fast-closing unknown air/missile threats, and `POST /units/{id}/identify {"track_id": T}` on slow/distant unknown air contacts outside weapon-release range.
-- Immediately recall Winchester fighters (`weapon_status: "tight"` -> `ceasefire` -> `rtb` -> `altitude: 15000`–`35000`) so they never chase fleeing aircraft into Bingo Fuel.
+- Immediately recall Winchester fighters (`weapon_status: "tight"` -> `ceasefire` -> `rtb` -> `altitude: 15000`–`35000`) individually so they never chase fleeing aircraft into Bingo Fuel or drag an armed wingman home.
 - Monitor between decisions with [sp_tactical_watch.py](./scripts/sp_tactical_watch.py):
   ```bash
   python skills/seapower-tactical-play/scripts/sp_tactical_watch.py 45 --speed 2 --auto-cap --auto-shoot-fast-closers
@@ -71,7 +73,7 @@ Defeat incoming enemy strike and fighter waves **before** launching vulnerable b
 ### Phase 3 — One Massed Hi-Lo-Hi Stealth Strike Wave
 Use [sp_strike_wave.py](./scripts/sp_strike_wave.py) to run a single saturated strike wave rather than piecemeal attacks:
 1. **Close the Range**: Steam the carrier group toward the target axis (`waypointClear` + `move` + `telegraph: 5`) during launch prep and transit to shorten round-trip bomber distance.
-2. **Launch Together & Configure EMCON Stealth**: Queue all available strike aircraft together (`POST /units/{carrier}/launch {"aircraft": "...", "loadout": "Strike", "launch_count": 2}`). On takeoff, configure `Tight`, `Radar OFF`, and `35,000–38,000 ft` (roughly half sea-level fuel burn):
+2. **Launch Together, Detach & Configure EMCON Stealth**: Queue available strike aircraft (`POST /units/{carrier}/launch {"aircraft": "...", "loadout": "Strike", "launch_count": 1}` or `2` and detach wingmen). On takeoff, configure `Tight`, `Radar OFF`, `35,000–38,000 ft` (roughly half sea-level fuel burn), and independent routing (pass `--keep-formations` only if intentionally keeping welded pairs):
    ```bash
    python skills/seapower-tactical-play/scripts/sp_strike_wave.py config --units 3030,3089,3036,3128 --lat -48.95 --lon -60.10 --alt 38000
    ```
@@ -105,6 +107,19 @@ When a destroyer/frigate must transit a submarine-threatened chokepoint:
 - The choice opens the debrief. Once `debriefOpen=true`, record the final result even if `missionEnded=false`. Run `python scripts/sp_ops.py exit-debrief` from this skill's folder to leave it once. The command verifies the scene change. Check the new campaign autosave separately before advancing.
 - For UK06, follow the [San Carlos Water checklist](./references/uk06.md) to distinguish the score, flagship condition and campaign losses.
 
+## Multi-Agent Command Architecture (Optional for Complex Missions)
+
+For carrier-group or multi-front missions where simultaneous CAP, deck ops, SAM defense, and shore bombardment benefit from parallel control, split command across a hierarchy of agents:
+
+- **Main Agent — Task Force Commander** (strong reasoning model, e.g. Neon / Pro): owns mission strategy, campaign deployment, ROE, objective sequencing, briefing/debrief decisions, and **sole authority to raise time compression**.
+- **Naval Aviation Commander** (fast model, e.g. Gemini 4 Helium / Flash): owns carrier flight decks (including unblocking frozen pre-staged `PendingLaunchTask`s), launching and detaching every jet for individual control (`POST /units/{id}/detach {}` or `move {"clear": true, "detach": true}`), 1-to-1 CAP bandit assignment, recon altitude safety (`> 13,000 ft` above unscouted 35 mm Skyguard/SA-7 sites), strike timing, and individual Winchester/Bingo RTB.
+- **Surface Fleet / AAW & NGFS Commander** (fast model, e.g. Gemini 4 Helium / Flash): owns surface positioning, tight Sea Wolf/Sea Dart umbrellas (`< 1 nm` around NGFS ships against shore-launched ITB Exocets), `Weapons Free` + `append: true` SAM defense (never `ceasefire` under missile fire), and multi-ship 4.5" shore bombardment allocation (`1 ship per distinct land track`).
+- *(Optional)* **ASW / Submarine Commander** (fast model): spawn only on submarine-threat missions (e.g. UK04A / UK05).
+
+**Bridge Concurrency Guardrails**:
+1. **Disjoint unit-ID ownership**: assign explicit unit IDs to each subagent so two commanders never issue orders to the same hull or aircraft.
+2. **Asymmetric time control**: any subagent may drop `POST /time` to `x1` immediately on inbound air/missile threats, new contacts, or damage; **only** the Main Agent may raise compression back above `x1`.
+
 ## Isolated campaign batches
 
 Use the [campaign batch guide](./references/campaign-batches.md) for PowerShell commands, native event numbers, checkpoint comparisons and interrupted-run recovery.
@@ -116,7 +131,7 @@ Use the [campaign batch guide](./references/campaign-batches.md) for PowerShell 
 ## References & Helpers
 
 - **Bridge API Contract & Gotchas**: [references/bridge-api-notes.md](./references/bridge-api-notes.md) — exact payload schemas, waypoint/speed/altitude quirks, carrier/helicopter flight deck & ASW behavior, and PowerShell invocation rules.
-- **Naval Aviation & Fleet Tactics Playbook**: [references/tactics-playbook.md](./references/tactics-playbook.md) — battle-tested lessons from Falklands UK03 (*Carriers at War*, 65/65), UK04 (*Raid on Goose Green*, 100%), UK04A (*The Deseado Trap*, 100/100), and UK05 (*Falkland Sound*, 120/120 at 0% damage).
+- **Naval Aviation & Fleet Tactics Playbook**: [references/tactics-playbook.md](./references/tactics-playbook.md) — battle-tested lessons from Falklands UK03 (*Carriers at War*, 65/65), UK04 (*Raid on Goose Green*, 100%), UK04A (*The Deseado Trap*, 100/100), UK05 (*Falkland Sound*, 120/120 at 0% damage), UK07A (*Stanley Night Patrol*, 700/700), and UK08 (*The Final Approach*, Victory at 0% new ship damage).
 - **Executable Scripts**:
   - [scripts/sp_ops.py](./scripts/sp_ops.py) — player-view `status`, `decks`, `campaign`, informational popup `ack`, `watch` and explicit `exit-debrief`.
   - [scripts/sp_tactical_watch.py](./scripts/sp_tactical_watch.py) — event-driven tactical watchdog with speed control, auto-drop to `x1` on threats, and optional auto-CAP setup.

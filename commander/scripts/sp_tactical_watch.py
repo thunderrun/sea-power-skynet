@@ -52,20 +52,43 @@ def _has_weapon(base, uid, tokens):
     return False
 
 
-def _engage_fast_closer(base, tid, lat, lon, mine_ships, mine_air, sam_range_nm):
+def _is_fighter_busy(base, fighter):
+    ord_txt = fighter.get("orderText")
+    if ord_txt is None:
+        det = req(base, "GET", "/units/%d" % fighter["id"]).get("data") or {}
+        ord_txt = det.get("orderText") or ""
+    low = str(ord_txt).lower()
+    return any(tok in low for tok in ("engage", "attack", "pursuit"))
+
+
+def _engage_fast_closer(
+    base, tid, lat, lon, mine_ships, mine_air, sam_range_nm,
+    claimed_fighters=None, independent_jets=True,
+):
     actions = []
-    # Nearest 2 AAM-armed CAP fighters
+    if claimed_fighters is None:
+        claimed_fighters = set()
+    # Assign 1 uncommitted/idle AAM-armed CAP fighter per distinct bandit to prevent
+    # double-commit friendly AIM-9L fratricide and idle wingmen.
     cap_candidates = []
     for f in mine_air:
-        if f.get("destroyed"):
+        if f.get("destroyed") or f["id"] in claimed_fighters:
             continue
         d_nm, _ = dist_brg_nm(lat, lon, f.get("lat"), f.get("lon"))
-        if d_nm is not None and _has_weapon(base, f["id"], AAM_TOKENS):
-            cap_candidates.append((d_nm, f))
+        if d_nm is None or not _has_weapon(base, f["id"], AAM_TOKENS):
+            continue
+        if _is_fighter_busy(base, f):
+            continue
+        cap_candidates.append((d_nm, f))
     cap_candidates.sort(key=lambda x: x[0])
-    for d_nm, f in cap_candidates[:2]:
-        r = req(base, "POST", "/units/%d/engage" % f["id"], {"track_id": tid, "allow_unknown": True})
-        actions.append("CAP %d(%s, %.1fnm)->T%d ok=%s" % (f["id"], f.get("name"), d_nm, tid, r.get("ok")))
+    if cap_candidates:
+        d_nm, f = cap_candidates[0]
+        fid = f["id"]
+        if independent_jets and f.get("formationWingman"):
+            req(base, "POST", "/units/%d/detach" % fid, {})
+        claimed_fighters.add(fid)
+        r = req(base, "POST", "/units/%d/engage" % fid, {"track_id": tid, "allow_unknown": True})
+        actions.append("CAP %d(%s, %.1fnm)->T%d ok=%s" % (fid, f.get("name"), d_nm, tid, r.get("ok")))
 
     # SAM ships in range: NEVER call ceasefire during terminal defense — append only!
     for s in mine_ships:
@@ -180,6 +203,8 @@ def watch(args):
                 if u.get("air") and uid not in configured and (u.get("hasControl") or (u.get("altitude") or 0) > 120):
                     configured.add(uid)
                     if args.auto_cap:
+                        if not args.keep_formations and u.get("formationWingman"):
+                            req(base, "POST", "/units/%d/detach" % uid, {})
                         req(base, "POST", "/units/%d/weapon_status" % uid, {"status": "free"})
                         req(base, "POST", "/units/%d/radar" % uid, {"on": True})
                         req(base, "POST", "/units/%d/altitude" % uid, {"feet": args.cap_alt})
@@ -189,6 +214,7 @@ def watch(args):
             # 3. Foreign player-picture tracks + fast-closer air/missile + torpedo/close-sub doctrine
             tracks = (req(base, "GET", "/tracks").get("data") or {}).get("tracks") or []
             ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
+            claimed_fighters = set()
             for t in foreign_tracks(tracks, ev, state):
                 tid_num = int(t["trackId"])
                 if tid_num in ignore_tids:
@@ -263,7 +289,11 @@ def watch(args):
                     if args.auto_shoot_fast_closers and fast_closer and tid not in engaged_fast:
                         engaged_fast.add(tid)
                         req(base, "POST", "/time", {"paused": False, "compression": 1})
-                        acts = _engage_fast_closer(base, tid_num, lat, lon, mine_ships, mine_air, args.sam_range_nm)
+                        acts = _engage_fast_closer(
+                            base, tid_num, lat, lon, mine_ships, mine_air, args.sam_range_nm,
+                            claimed_fighters=claimed_fighters,
+                            independent_jets=not args.keep_formations,
+                        )
                         triggers.append("FAST_CLOSER_ENGAGED: T%s (side=%s spd=%.0fkt close=%.0fkt d=%.1fnm) -> %s" % (
                             tid, cur_info["side"], spd_kts, closing_kts, min_ship_d, "; ".join(acts) or "no shooters"))
                     elif d_nm is not None and d_nm <= args.close_air_nm and tid not in alerted_close:
@@ -325,7 +355,8 @@ def main():
     p.add_argument("--poll", type=float, default=2.0, help="Polling interval in real seconds")
     p.add_argument("--flagship", type=int, default=None, help="Flagship unit ID for range reference")
     p.add_argument("--close-air-nm", type=float, default=55.0, help="Alert threshold for close air tracks")
-    p.add_argument("--auto-cap", action="store_true", help="Auto-set newly airborne aircraft to Weapons Free + Radar ON + CAP alt")
+    p.add_argument("--auto-cap", action="store_true", help="Auto-set newly airborne aircraft to Weapons Free + Radar ON + CAP alt (and detach wingmen unless --keep-formations)")
+    p.add_argument("--keep-formations", action="store_true", help="Keep welded air formations instead of detaching wingmen for independent single-jet control")
     p.add_argument("--cap-alt", type=int, default=10000, help="Altitude in feet for --auto-cap")
     p.add_argument("--auto-shoot-fast-closers", action="store_true", help="Immediately shoot fast-closing unidentified air/missile contacts (allow_unknown=true)")
     p.add_argument("--fast-closer-nm", type=float, default=55.0, help="Max range (nm) from nearest ship for fast-closer auto-engage")

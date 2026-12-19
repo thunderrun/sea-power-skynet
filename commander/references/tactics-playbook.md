@@ -1,6 +1,6 @@
 # Sea Power Naval & Carrier Aviation Tactics Playbook
 
-Distilled from live Falklands campaign play (*UK03: Carriers at War* — full 65/65 Victory, 0 ship hits across 13 Royal Navy ships, 14 Argentine aircraft destroyed, entire Argentine carrier task force sunk; *UK04: Raid on Goose Green* — 100% all 6 main & optional objectives completed, 10 enemy aircraft splashed, *MV Rio Carcaraña* & *MV Formosa* sunk, Goose Green observation post & 35 mm GDF batteries suppressed, *RFA Fort Austin* & *Hermes* protected; *UK04A: The Deseado Trap* — 100/100 Victory, *Seguí D-25* sunk, 5× A244/S torpedoes evaded, *HMS Conqueror* escaped intact at 0% damage; and *UK05: Falkland Sound* — 120/120 Victory, *HMS Glamorgan D19* intact at 0.0% damage, 3 hostile ships sunk by Exocet, 2 Goose Green Pucarás splashed by Sea Slug Mk 2, and *ARA San Luis* sunk via standoff Wessex HAS.3 active sonobuoys + dipping sonar + Mk 46 torpedoes).
+Distilled from live Falklands campaign play (*UK03: Carriers at War* — full 65/65 Victory, 0 ship hits across 13 Royal Navy ships, 14 Argentine aircraft destroyed, entire Argentine carrier task force sunk; *UK04: Raid on Goose Green* — 100% all 6 main & optional objectives completed, 10 enemy aircraft splashed, *MV Rio Carcaraña* & *MV Formosa* sunk, Goose Green observation post & 35 mm GDF batteries suppressed, *RFA Fort Austin* & *Hermes* protected; *UK04A: The Deseado Trap* — 100/100 Victory, *Seguí D-25* sunk, 5× A244/S torpedoes evaded, *HMS Conqueror* escaped intact at 0% damage; *UK05: Falkland Sound* — 120/120 Victory, *HMS Glamorgan D19* intact at 0.0% damage, 3 hostile ships sunk by Exocet, 2 Goose Green Pucarás splashed by Sea Slug Mk 2, and *ARA San Luis* sunk via standoff Wessex HAS.3 active sonobuoys + dipping sonar + Mk 46 torpedoes; *UK07A: Stanley Night Patrol* — 700/700 Victory, 0% new damage; and *UK08: The Final Approach* — Victory, 0% new ship damage, all 4 marked shore installations destroyed, 9 A-4P Skyhawks and 3 shore-launched ITB MM-38 Exocets defeated).
 
 ## 1. Fleet Posture, Layered Air Defense & Terminal Missile Discipline
 - **Forward AAW Picket**: Place long-range SAM destroyers + point-defense frigates (e.g., 2× Type 42 Sea Dart + Type 22 Sea Wolf) 35–45 nm along the primary enemy threat axis. Keep their speed low/station-keeping once positioned so they don't wander into enemy coastal SAMs or surface groups.
@@ -95,7 +95,21 @@ Check own aircraft specs (`MaxFuel`, `CruiseAltitude`, `AltitudeEfficiency`, `Sp
 - **Surface Ship Torpedo Evasion**:
   - If a surface ship ever faces incoming wire-guided torpedoes, use `waypointClear` + `move` (not bare `heading`) with gentle **`20–25°` jinks** to maintain `27–30 kts` speed (hard `180°` turns drop speed to `~15 kts`), and deploy ADC Mk 1 noisemakers via `/countermeasures`.
 
-## 8. Clean Withdrawal & Mission Completion
+## 8. Independent Single-Jet Control, Shore Bombardment & Multi-Agent Command (UK07A/UK08 Lessons)
+- **Control Every Jet Individually (No Welded Formations)**:
+  - In UK08, welded 2-ship CAP formations left wingmen `Loitering` / `Follow leader` while their leader engaged, and caused friendly-fire AIM-9L fratricide (`243` lost) when two pairs piled onto the same close raid.
+  - Launch jets as singles (`launch_count: 1`) or detach every wingman immediately (`POST /units/{id}/detach {}`, `POST /formations/edit {"action": "break", "unit_id": id}`, or `move {"clear": true, "detach": true}`). Assign **1 uncommitted armed fighter per distinct bandit**, re-task idle armed fighters whenever bandits remain, and recall each Winchester/Bingo jet individually.
+- **Standoff 4.5" Naval Gunfire Under a Tight Sea Wolf Umbrella**:
+  - Destroyer/frigate `4.5" Mk 8` (`11.88 nm`) and County-class twin `4.5" Mk 6` (`10.24 nm`) accurately destroy shore guns, AAA batteries, SA-7 positions, and coastal Exocet trucks from `7–11 nm` standoff with zero aircraft risk.
+  - Pair bombardment destroyers tightly (`< 1 nm`) around a **Type 22 Sea Wolf** frigate (e.g. *Brilliant F90*) so shore-launched MM-38 Exocet ("ITB") ambushes are intercepted automatically with chaff + Sea Wolf + Sea Dart.
+- **Recon Altitude Floor Over Unscouted Shore Batteries & Honest Radar Checks**:
+  - Unscouted Falklands shore batteries conceal radar-guided `35 mm Skyguard GDF` AAA and `SA-7` MANPADS (`417` lost during a 7,500 ft recon pass over `New2`!). Stay `> 13,000 ft` above unknown coastal positions unless deliberately accepting risk, and verify `radarsOn == true` (not just `emcon`) on `GET /units/{id}` before assuming airborne radar search is active.
+- **Unblocking Frozen Carrier Deck Tasks**:
+  - Pre-staged `PendingLaunchTask` entries (negative `duration`) and wedged taxiing `LaunchTask`s on carriers can block fresh CAP/Strike launches (`Invincible` in UK08). Inspect `GET /units/{carrier}/decktasks` and abort stuck tasks safely (`delayed: true`) before relaunching.
+- **Multi-Agent Domain Command Split (Optional)**:
+  - Complex carrier + amphibious missions scale cleanly with a **Task Force Commander** (strong reasoning model: strategy, ROE, sole authority to raise speed) delegating disjoint unit-ID sets to fast domain subagents (e.g. Gemini 4 Helium / Flash): **Naval Aviation Commander** (decks, single-jet detach/CAP/recon/strikes/RTB), **Surface Fleet / AAW & NGFS Commander** (SAM umbrellas, Exocet defense, 1-ship-per-target bombardment), and optional **ASW / Submarine Commander**. Any subagent may drop `POST /time` to `x1` on danger; only the Task Force Commander raises compression.
+
+## 9. Clean Withdrawal & Mission Completion
 - Recover all airborne aircraft before turning the carrier/destroyer away at high speed if time allows.
 - Always check the exact coordinates and radius of the withdrawal zone (a 1.5–5 nm radius area is easy to miss on a rough compass heading!).
 - Call `waypointClear` before EVERY withdrawal `move` (remember `move` appends waypoints!), set Flank (`telegraph: 5`) for surface forces or max non-cavitating speed for submarines, and monitor passive sonar/ESM during high-compression transit.

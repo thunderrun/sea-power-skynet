@@ -11,11 +11,11 @@ READ_ONLY = set('sp_ping sp_session sp_session_fleet sp_state sp_units sp_unit s
 ALIASES = {'sp_speed':'sp_set_speed'}
 TOPICS = {'plot':'绘图 地图 画图 标记 圈 多边形 文字 路线 擦除 map draw drawing marker polygon text ring route erase',
           'deck':'甲板 航母 飞机 起飞 返航 挂载 launch aircraft airborne carrier deck recover rearm',
-          'units':'单位 编队 舰艇 航速 航向 移动 武器 交战 拦截 识别 雷达 声呐 拖曳 吊放 电子战 干扰 桅杆 相机 天气 温跃层 任务 目标 弹窗 存档 战役 部署 线导 断线 空化 状态 speed course move attack engage intercept vid identify track radar sonar towed dip ecm jam mast formation camera environment layer mission objective popup save load campaign deploy airborne play altitude cut_wires cavitation unit weapons',
+          'units':'单位 编队 舰艇 航速 航向 移动 脱离 独立 武器 交战 拦截 识别 雷达 声呐 拖曳 吊放 电子战 干扰 桅杆 相机 天气 温跃层 任务 目标 弹窗 存档 战役 部署 线导 断线 空化 状态 speed course move detach attack engage intercept vid identify track radar sonar towed dip ecm jam mast formation camera environment layer mission objective popup save load campaign deploy airborne play altitude cut_wires cavitation unit weapons',
           'watch':'监视 条件 事件 watch event condition','time':'时间 暂停 倍率 time pause compression',
           'inspect':'检查 截图 反射 调试 raw inspect screenshot','comms':'通信 记录 会话 comms session'}
 NOTES = {
- 'sp_launch_aircraft':['loadout is REQUIRED by the Bridge. Select exact aircraft fileName and available loadout from sp_deck.','Use require_exact_loadout=true when a specific loadout is authorized. Submission does not prove airborne; read sp_airborne later.'],
+ 'sp_launch_aircraft':['loadout is REQUIRED by the Bridge. Exact aircraft fileName or a unique displayName (for example FRS.1 -> rn_frs1) is resolved against available deck types.','Use require_exact_loadout=true when a specific loadout is authorized. If launch fails, inspect availableAircraft and pendingLaunchTasks (pre-staged PendingLaunchTask items may require sp_abort_task). Submission does not prove airborne; read sp_airborne later.'],
  'sp_airborne':['Reads actual child-aircraft association. Existing aircraft are not proof of a new launch; compare pre-command IDs.'],
  'sp_watch_create':['A field must actually exist; field_unreadable is a failure, never a satisfied condition. Keep returned cursor/world_generation.'],
  'sp_plot_erase':['Destructive drawing operation. Scope all_mine/indices to the player authorization; never clear unrelated drawings.'],

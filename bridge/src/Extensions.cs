@@ -2314,6 +2314,73 @@ namespace SeaPowerAgentBridge
             return false;
         }
 
+        internal static bool DetachUnitIfInFormation(ObjectBase u)
+        {
+            if (u == null) return false;
+            try
+            {
+                UnitFormation form = u.Formation;
+                bool wasFollowing = u.FollowingFormation;
+                if (form == null || !wasFollowing) return false;
+
+                bool broke = false;
+                if (u.IsFormationWingman)
+                {
+                    form.MakeUnitActIndependently(u);
+                    broke = true;
+                    if (u.FollowingFormation)
+                    {
+                        Station st = form.GetStationForUnit(u);
+                        if (st != null && st.LeaveFormation != null && st.LeaveFormation.CanExecute(null))
+                            st.LeaveFormation.Execute(null);
+                        else if (u.ActsIndependentlyInFormation != null)
+                            u.ActsIndependentlyInFormation.Value = true;
+                    }
+                }
+                else
+                {
+                    Station st = form.GetStationForUnit(u);
+                    if (st != null && st.LeaveFormation != null && st.LeaveFormation.CanExecute(null))
+                    {
+                        st.LeaveFormation.Execute(null);
+                        broke = true;
+                    }
+                    else
+                    {
+                        form.MakeUnitActIndependently(u);
+                        broke = true;
+                    }
+                }
+                return wasFollowing && (!u.FollowingFormation || broke);
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        internal static JObject DetachCommand(ObjectBase u)
+        {
+            RequireMain("detach");
+            UnitFormation form = u != null ? u.Formation : null;
+            bool wasInFormation = form != null;
+            bool wasFollowing = u != null && u.FollowingFormation;
+            bool wasWingman = u != null && u.IsFormationWingman;
+            string formationName = form != null ? form.Name : null;
+
+            bool detached = DetachUnitIfInFormation(u);
+
+            JObject o = new JObject();
+            o["id"] = u != null ? u.UniqueID : -1;
+            o["action"] = "detach";
+            o["wasInFormation"] = wasInFormation;
+            o["wasFollowingFormation"] = wasFollowing;
+            o["wasWingman"] = wasWingman;
+            o["detached"] = detached;
+            o["followingFormationAfter"] = u != null && u.FollowingFormation;
+            o["formationName"] = Tok(formationName);
+            o["executed"] = true;
+            return o;
+        }
+
         internal static JObject EngageCommand(ObjectBase u, JObject req)
         {
             RequireMain("engage");

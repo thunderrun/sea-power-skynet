@@ -471,13 +471,20 @@ def t_attack_waypoint(args):
 
 
 def t_speed(args):
-    return _unit_op("speed", args, {"knots": float(args["knots"])})
+    extra = {"knots": float(args["knots"])}
+    if args.get("detach") is not None:
+        extra["detach"] = _strict_bool(args, "detach")
+    return _unit_op("speed", args, extra)
 
 
 def t_course(args):
     extra = {"degrees": float(args["degrees"])}
     if args.get("height_state"):
         extra["height_state"] = args["height_state"]
+    if args.get("clear") is not None:
+        extra["clear"] = _strict_bool(args, "clear")
+    if args.get("detach") is not None:
+        extra["detach"] = _strict_bool(args, "detach")
     return _unit_op("course", args, extra)
 
 
@@ -485,6 +492,10 @@ def t_move(args):
     extra = {"lat": float(args["lat"]), "lon": float(args["lon"])}
     if args.get("height_state"):
         extra["height_state"] = args["height_state"]
+    if args.get("clear") is not None:
+        extra["clear"] = _strict_bool(args, "clear")
+    if args.get("detach") is not None:
+        extra["detach"] = _strict_bool(args, "detach")
     return _unit_op("move", args, extra)
 
 
@@ -753,6 +764,10 @@ def t_rearm(args):
 
 def t_clear_waypoints(args):
     return _unit_op("waypointClear", args)
+
+
+def t_detach(args):
+    return _unit_op("detach", args, {})
 
 
 def t_screenshot(args):
@@ -1870,28 +1885,37 @@ TOOLS = [
     },
     {
         "name": "sp_set_speed",
-        "description": "Order a unit to hold an exact speed in knots.",
+        "description": "Order a unit to hold an exact speed in knots. Optional detach=true detaches the unit from its formation first so wingmen can be commanded independently.",
         "inputSchema": {
             "type": "object",
-            "properties": dict(U, knots={"type": "number", "description": "Desired speed in knots."}),
+            "properties": dict(
+                U,
+                knots={"type": "number", "description": "Desired speed in knots."},
+                detach={"type": "boolean", "description": "Detach the unit from its formation before applying speed."},
+            ),
             "required": ["unit_id", "knots"],
         },
         "handler": t_speed,
     },
     {
         "name": "sp_set_course",
-        "description": "Turn a unit to a compass heading in degrees (0 = north, 90 = east). Implemented as a change-course order to a point 20 nm away. Optional height_state applies to the new waypoint (Surface for a submarine on the surface, Low/Cruise for aircraft); omit it to keep the previous behaviour, which sends NoChange.",
+        "description": "Turn a unit to a compass heading in degrees (0 = north, 90 = east). Appends a change-course waypoint 60 nm away unless clear=true. Optional detach=true detaches the unit from its formation first. Optional height_state applies to the new waypoint (Surface for a submarine on the surface, Low/Cruise for aircraft); omit it to keep NoChange.",
         "inputSchema": {
             "type": "object",
-            "properties": dict(U, degrees={"type": "number", "description": "Heading in degrees true."},
-                              height_state=HEIGHT_STATE_NOTE),
+            "properties": dict(
+                U,
+                degrees={"type": "number", "description": "Heading in degrees true."},
+                height_state=HEIGHT_STATE_NOTE,
+                clear={"type": "boolean", "description": "Clear existing waypoints atomically before steering."},
+                detach={"type": "boolean", "description": "Detach the unit from its formation before steering."},
+            ),
             "required": ["unit_id", "degrees"],
         },
         "handler": t_course,
     },
     {
         "name": "sp_move_to",
-        "description": "Send a unit to a geographic position. Replaces the current waypoint chain. Optional height_state applies to the new waypoint; omit it to keep NoChange, which is what every earlier build sent.",
+        "description": "Send a unit to a geographic position. Appends a waypoint unless clear=true. Optional detach=true detaches a wingman or member from its formation atomically before setting the waypoint so individual jets/ships can maneuver independently. Optional height_state applies to the new waypoint; omit it to keep NoChange.",
         "inputSchema": {
             "type": "object",
             "properties": dict(
@@ -1899,6 +1923,8 @@ TOOLS = [
                 lat={"type": "number", "description": "Target latitude in degrees."},
                 lon={"type": "number", "description": "Target longitude in degrees."},
                 height_state=HEIGHT_STATE_NOTE,
+                clear={"type": "boolean", "description": "Clear existing waypoints atomically before moving."},
+                detach={"type": "boolean", "description": "Detach the unit from its formation before moving."},
             ),
             "required": ["unit_id", "lat", "lon"],
         },
@@ -2193,6 +2219,12 @@ TOOLS = [
         "description": "Remove every waypoint the unit is holding.",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_clear_waypoints,
+    },
+    {
+        "name": "sp_detach",
+        "description": "Detach a single unit (wingman or formation member) from its formation so it acts independently without following its leader.",
+        "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
+        "handler": t_detach,
     },
     {
         "name": "sp_land",

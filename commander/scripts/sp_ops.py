@@ -237,7 +237,7 @@ def own_roster(base, state):
     return mine
 
 
-def foreign_tracks(tracks, events, state):
+def foreign_tracks(tracks, events, state, include_inactive=False):
     # Older bridges sometimes reported allies as Enemy. A friendly classification
     # from the player's event log is a veto, even after that entry leaves the log.
     friendly = set(state.get("friendly_tracks", []))
@@ -246,9 +246,18 @@ def foreign_tracks(tracks, events, state):
         if match:
             friendly.add(int(match.group(1)))
     state["friendly_tracks"] = sorted(friendly)
-    return [t for t in tracks if t.get("side") in ("Enemy", "Unknown", "Neutral")
-            and t.get("trackId") is not None and int(t["trackId"]) >= 7000
-            and int(t["trackId"]) not in friendly]
+    out = []
+    for t in tracks:
+        if t.get("side") not in ("Enemy", "Unknown", "Neutral"):
+            continue
+        if t.get("trackId") is None or int(t["trackId"]) < 7000 or int(t["trackId"]) in friendly:
+            continue
+        if (not include_inactive
+                and t.get("detectedTrackHasComponent") is False
+                and t.get("selfCached") is True):
+            continue
+        out.append(t)
+    return out
 
 
 def pick_flagship(mine_units, explicit_id=None):
@@ -383,11 +392,13 @@ def cmd_status(base, flagship_id=None, auto_ack=True, state_file=DEFAULT_STATE):
         d_nm, brg = dist_brg_nm(rlat, rlon, a.get("lat"), a.get("lon"))
         fuel = a.get("fuelPercent")
         fstr = (" fuel=%.0f%%" % fuel) if fuel is not None else ""
-        print("  %4d %-12s (%-6s) %5.1fnm@%03.0f pos=(%.3f,%.3f) hdg=%3.0f spd=%3.0f alt=%5.0fft%s ammo=%s ord=%s" % (
+        rad = det.get("radarsOn")
+        rstr = (" rad=%s" % ("ON" if rad else "OFF")) if isinstance(rad, bool) else ""
+        print("  %4d %-12s (%-6s) %5.1fnm@%03.0f pos=(%.3f,%.3f) hdg=%3.0f spd=%3.0f alt=%5.0fft%s%s ammo=%s ord=%s" % (
             a["id"], a.get("name", "?")[:12], (a.get("className") or "?")[:6],
             d_nm or 0, brg or 0, a.get("lat") or 0, a.get("lon") or 0,
             a.get("heading") or 0, a.get("speedKts") or 0, a.get("altitude") or 0,
-            fstr, ammo_short, repr(det.get("orderText"))))
+            fstr, rstr, ammo_short, repr(det.get("orderText"))))
 
     if dead:
         print("\nDESTROYED OWN UNITS:", [(d["id"], d.get("name"), d.get("className")) for d in dead])
@@ -395,9 +406,12 @@ def cmd_status(base, flagship_id=None, auto_ack=True, state_file=DEFAULT_STATE):
     # Strictly player-picture tracks only (never read enemy /units!); skip own 1xxx ordnance tracks
     tracks = (req(base, "GET", "/tracks").get("data") or {}).get("tracks") or []
     ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
+    foreign_all = foreign_tracks(tracks, ev, state, include_inactive=True)
     foreign = foreign_tracks(tracks, ev, state)
+    cached_skipped = len(foreign_all) - len(foreign)
     save_state(state_file, state)
-    print("\nPLAYER TRACKS (%d foreign):" % len(foreign))
+    note = (" (+%d cached/inactive omitted)" % cached_skipped) if cached_skipped else ""
+    print("\nPLAYER TRACKS (%d foreign%s):" % (len(foreign), note))
     rows = []
     for t in foreign:
         d_nm, brg = dist_brg_nm(rlat, rlon, t.get("lat"), t.get("lon"))
