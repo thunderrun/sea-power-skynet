@@ -204,6 +204,193 @@ static class Campaign {
             subprocess.run([CSC, "/nologo", "/langversion:5", path], cwd=directory, check=True)
             subprocess.run([path.with_suffix(".exe")], cwd=directory, check=True)
 
+    @unittest.skipUnless(CSC.is_file(), "requires the bridge's .NET Framework compiler")
+    def test_launch_warning_detected_on_live_noesis_window_host_when_current_host_is_stale(self):
+        harness = """
+using System;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Windows.Input;
+using System.Collections.Generic;
+using JObject = System.Collections.Generic.Dictionary<string,object>;
+using JToken = System.Object;
+
+class JValue { public JValue(int x) {} }
+class ApiException : Exception {
+    public ApiException(int code, string tag, string message, bool retry) : base(tag) {}
+}
+static class CommsBridge { public static bool Hold; }
+static class Extensions {
+    public static bool Loading;
+    public static void RequireNoSceneTransitionInProgress(string op) {
+        if (Loading) throw new ApiException(409, "loading", op, true);
+    }
+    public static void BeginSceneTransition(string op) { Loading = true; }
+    public static void ClearSceneTransition() { Loading = false; }
+}
+class Command : ICommand {
+    public Action<object> _execute;
+    public bool Enabled = true;
+    public int Calls;
+    public event EventHandler CanExecuteChanged { add {} remove {} }
+    public bool CanExecute(object arg) { return Enabled; }
+    public void Execute(object arg) { Calls++; _execute(arg); }
+}
+class Singleton<T> where T : new() {
+    public static T Instance = new T();
+    public static bool InstanceExists(bool create) { return true; }
+}
+namespace UnityEngine {
+    class Object {
+        public static object[] Views = new object[0];
+        public static object[] FindObjectsOfType(Type t) {
+            if (t == typeof(NoesisView)) return Views;
+            return new object[0];
+        }
+    }
+}
+class NoesisView {
+    public object Content { get; set; }
+    public object _uiView;
+}
+namespace Noesis {
+    class DependencyObject {
+        public List<object> VisualChildren = new List<object>();
+        public List<object> LogicalChildren = new List<object>();
+        public List<object> Behaviors = new List<object>();
+    }
+    static class VisualTreeHelper {
+        public static object GetRoot(object node) { return node; }
+        public static int GetChildrenCount(object node) {
+            DependencyObject d = node as DependencyObject;
+            return d == null ? 0 : d.VisualChildren.Count;
+        }
+        public static object GetChild(object node, int index) {
+            return ((DependencyObject)node).VisualChildren[index];
+        }
+    }
+    static class LogicalTreeHelper {
+        public static System.Collections.IEnumerable GetChildren(object node) {
+            DependencyObject d = node as DependencyObject;
+            return d == null ? null : d.LogicalChildren;
+        }
+    }
+}
+namespace Noesis.Interactivity {
+    static class Interaction {
+        public static System.Collections.IEnumerable GetBehaviors(object node) {
+            Noesis.DependencyObject d = node as Noesis.DependencyObject;
+            return d == null ? null : d.Behaviors;
+        }
+    }
+}
+namespace SeapowerUI {
+    class WindowHostManager { public WindowHost CurrentHost = new WindowHost(); }
+    class WindowHost { public List<object> Windows = new List<object>(); }
+}
+namespace SeapowerUI.ViewModels {
+    class MessageBoxViewModel {
+        public string Header { get; set; }
+        public string Message { get; set; }
+        public ICommand AcknowledgeCommand { get; set; }
+        public ICommand CancelCommand { get; set; }
+        public bool AcknowledgeEnabled { get { return true; } }
+        public bool CancelEnabled { get { return true; } }
+    }
+}
+class LinearCampaignHistoricalReinforcementViewModel { public ICommand ContinueCommand; }
+class LinearCampaignEvent {
+    public string EventName;
+    public bool IsUnlocked, IsComplete, IsMission;
+    public ICommand PlayCommand;
+}
+class LinearCampaignMapViewModel {
+    public List<LinearCampaignEvent> Missions = new List<LinearCampaignEvent>();
+    public LinearCampaignEvent SelectedMission;
+    public LinearCampaignHistoricalReinforcementViewModel _historicalReinforcementNotice;
+    public bool CanPlaySelectedMission { get { return SelectedMission != null && SelectedMission.IsMission; } }
+    public string SelectedMissionPlayBlockReason { get { return null; } }
+}
+static class Campaign {
+    static LinearCampaignMapViewModel model = new LinearCampaignMapViewModel();
+    static LinearCampaignMapViewModel RequireCampaignVm() { return model; }
+    static bool IsCampaignMission(LinearCampaignEvent item) { return item != null && item.IsMission; }
+    static int GetMissionIndex(LinearCampaignEvent item) { return 13; }
+    static string GetEventTitle(LinearCampaignEvent item) { return item.EventName; }
+    static string Tok(string s) { return s; }
+    static string NullIfEmpty(string s) { return s; }
+    static object NullTok() { return null; }
+    static void RequireMain(string route) {}
+    static void RejectUnknown(JObject o, string route, string[] keys) {}
+    static string OptStr(JObject o, string k, string fallback) { return o.ContainsKey(k) ? (string)o[k] : fallback; }
+    static int? OptNullableInt(JObject o, string k) { return null; }
+    static bool OptBool(JObject o, string k, bool fallback) { return o.ContainsKey(k) && (bool)o[k]; }
+    """ + section("private static readonly BindingFlags AnyInst", "private static readonly BindingFlags AnyStatic") + """
+    """ + section("private static JObject Refusal(", "private static object InvokeStatic(") + """
+    """ + section("private static object ReadField(", "private static int ReadIntProp(") + """
+    """ + section("private static LinearCampaignHistoricalReinforcementViewModel ReinforcementNotice(", "// 6. POST /campaign/load") + """
+    static void Check(bool b, string name) { if (!b) throw new Exception(name); }
+    static Command Callback(object box, string methodName) {
+        var asm = AppDomain.CurrentDomain.DefineDynamicAssembly(new AssemblyName("FixtureLive"), AssemblyBuilderAccess.Run);
+        var type = asm.DefineDynamicModule("Events").DefineType("Closure", TypeAttributes.Public);
+        foreach (var name in new [] { "messageBox", "mission", "<>4__this" })
+            type.DefineField(name, typeof(object), FieldAttributes.Public);
+        var method = type.DefineMethod(methodName, MethodAttributes.Public, typeof(void), new [] { typeof(object) });
+        method.GetILGenerator().Emit(OpCodes.Ret);
+        var t = type.CreateType();
+        var instance = Activator.CreateInstance(t);
+        t.GetField("messageBox").SetValue(instance, box);
+        t.GetField("mission").SetValue(instance, model.SelectedMission);
+        t.GetField("<>4__this").SetValue(instance, model);
+        var fn = Delegate.CreateDelegate(typeof(Action<object>), instance, t.GetMethod(methodName));
+        return new Command { _execute = (Action<object>)fn };
+    }
+    static void Main() {
+        var mission = new LinearCampaignEvent { EventName = "Mission13", IsMission = true, IsUnlocked = true };
+        model.Missions.Add(mission);
+        model.SelectedMission = mission;
+
+        // CurrentHost stays stale/empty (simulating return from a previous mission).
+        Check(Singleton<SeapowerUI.WindowHostManager>.Instance.CurrentHost.Windows.Count == 0, "stale host empty");
+
+        // Live campaign WindowHost is attached to a child inside the active NoesisView tree.
+        var liveHost = new SeapowerUI.WindowHost();
+        var child = new Noesis.DependencyObject();
+        child.Behaviors.Add(liveHost);
+        var root = new Noesis.DependencyObject();
+        root.VisualChildren.Add(child);
+        var view = new NoesisView { Content = root };
+        UnityEngine.Object.Views = new object[] { view };
+
+        var box = new SeapowerUI.ViewModels.MessageBoxViewModel { Header = "Unassigned Aircraft" };
+        var cmd = Callback(box, "<ShowUnassignedAircraftNoAirbaseWarning>b__1");
+        box.CancelCommand = cmd;
+        mission.PlayCommand = new Command { _execute = x => liveHost.Windows.Add(box) };
+
+        var result = PlaySelectedMission(new JObject());
+        var warning = result["launchWarning"] as JObject;
+        Check(warning != null, "warning detected on live Noesis host");
+        Check((string)warning["action"] == "launch_anyway", "warning action is launch_anyway");
+        Check(!(bool)result["submitted"] && !Extensions.Loading, "launch blocked without leaving transition stuck");
+
+        // An unrelated top dialog on that same live host must cause Acknowledge to refuse.
+        var req = new JObject { { "action", "launch_anyway" }, { "eventName", "Mission13" } };
+        liveHost.Windows.Add(new SeapowerUI.ViewModels.MessageBoxViewModel());
+        Check((bool)Acknowledge(req)["refused"] && cmd.Calls == 0, "unrelated top dialog refused");
+
+        // Removing the unrelated dialog lets Acknowledge execute the real Launch Anyway button.
+        liveHost.Windows.RemoveAt(1);
+        var ack = Acknowledge(req);
+        Check((bool)ack["executed"] && cmd.Calls == 1, "launch_anyway executed on live host");
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "live_host.cs"
+            path.write_text(harness, encoding="utf-8")
+            subprocess.run([CSC, "/nologo", "/langversion:5", path], cwd=directory, check=True)
+            subprocess.run([path.with_suffix(".exe")], cwd=directory, check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

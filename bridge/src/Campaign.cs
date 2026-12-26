@@ -925,16 +925,209 @@ namespace SeaPowerAgentBridge
             return ReadField(vm, "_historicalReinforcementNotice") as LinearCampaignHistoricalReinforcementViewModel;
         }
 
-        // The two game dialogs resume launch on opposite buttons. Match the
-        // actual callback, owner, selected event and window, never localized text.
-        private static JObject LaunchWarning(LinearCampaignMapViewModel vm, out ICommand command)
+        private static Type FindRuntimeType(string fullName)
+        {
+            if (string.IsNullOrEmpty(fullName)) return null;
+            bool hasDot = fullName.IndexOf('.') >= 0;
+            System.Reflection.Assembly[] asms = AppDomain.CurrentDomain.GetAssemblies();
+            for (int i = 0; i < asms.Length; i++)
+            {
+                System.Reflection.Assembly asm = asms[i];
+                if (asm == null) continue;
+                try
+                {
+                    Type t = asm.GetType(fullName, false);
+                    if (t != null) return t;
+                }
+                catch (Exception) { }
+            }
+            if (!hasDot)
+            {
+                for (int i = 0; i < asms.Length; i++)
+                {
+                    System.Reflection.Assembly asm = asms[i];
+                    if (asm == null) continue;
+                    Type[] types;
+                    try { types = asm.GetTypes(); }
+                    catch (Exception) { continue; }
+                    for (int j = 0; j < types.Length; j++)
+                    {
+                        Type t = types[j];
+                        if (t != null && string.Equals(t.Name, fullName, StringComparison.Ordinal))
+                            return t;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static bool MarkReferenceSeen(Dictionary<int, List<object>> seen, object obj)
+        {
+            if (obj == null) return false;
+            int hash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+            List<object> bucket;
+            if (!seen.TryGetValue(hash, out bucket))
+            {
+                bucket = new List<object>(1);
+                bucket.Add(obj);
+                seen[hash] = bucket;
+                return true;
+            }
+            for (int i = 0; i < bucket.Count; i++)
+            {
+                if (object.ReferenceEquals(bucket[i], obj)) return false;
+            }
+            bucket.Add(obj);
+            return true;
+        }
+
+        private static void AddUniqueHost(List<SeapowerUI.WindowHost> hosts, object candidate)
+        {
+            SeapowerUI.WindowHost host = candidate as SeapowerUI.WindowHost;
+            if (host == null) return;
+            for (int i = 0; i < hosts.Count; i++)
+            {
+                if (object.ReferenceEquals(hosts[i], host)) return;
+            }
+            hosts.Add(host);
+        }
+
+        private static void EnqueueUiNode(Queue<object> queue, Dictionary<int, List<object>> seen, object node)
+        {
+            if (node == null || seen.Count >= 4096) return;
+            if (MarkReferenceSeen(seen, node)) queue.Enqueue(node);
+        }
+
+        // WindowHostManager.CurrentHost is only assigned in WindowHost..ctor, so after returning
+        // from a mission to the campaign map it can point at a stale or empty host while the live
+        // campaign NoesisView owns the active WindowHost where launch warnings actually open.
+        private static List<SeapowerUI.WindowHost> CollectWindowHosts()
+        {
+            List<SeapowerUI.WindowHost> hosts = new List<SeapowerUI.WindowHost>();
+            try
+            {
+                Type nvType = FindRuntimeType("NoesisView");
+                Type unityObjType = FindRuntimeType("UnityEngine.Object");
+                Type depObjType = FindRuntimeType("Noesis.DependencyObject");
+                Type visualTreeType = FindRuntimeType("Noesis.VisualTreeHelper");
+                Type logicalTreeType = FindRuntimeType("Noesis.LogicalTreeHelper");
+                Type interactionType = FindRuntimeType("Noesis.Interactivity.Interaction");
+
+                BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                System.Reflection.MethodInfo findObjects = unityObjType == null ? null :
+                    unityObjType.GetMethod("FindObjectsOfType", staticFlags, null, new Type[] { typeof(Type) }, null);
+                System.Reflection.MethodInfo getRoot = visualTreeType == null ? null :
+                    visualTreeType.GetMethod("GetRoot", staticFlags);
+                System.Reflection.MethodInfo getVisualCount = visualTreeType == null ? null :
+                    visualTreeType.GetMethod("GetChildrenCount", staticFlags);
+                System.Reflection.MethodInfo getVisualChild = visualTreeType == null ? null :
+                    visualTreeType.GetMethod("GetChild", staticFlags);
+                System.Reflection.MethodInfo getLogicalChildren = logicalTreeType == null ? null :
+                    logicalTreeType.GetMethod("GetChildren", staticFlags);
+                System.Reflection.MethodInfo getBehaviors = interactionType == null ? null :
+                    interactionType.GetMethod("GetBehaviors", staticFlags);
+
+                if (nvType != null && findObjects != null)
+                {
+                    object found = null;
+                    try { found = findObjects.Invoke(null, new object[] { nvType }); }
+                    catch (Exception) { found = null; }
+                    System.Collections.IEnumerable views = found as System.Collections.IEnumerable;
+                    if (views != null)
+                    {
+                        Queue<object> queue = new Queue<object>();
+                        Dictionary<int, List<object>> seen = new Dictionary<int, List<object>>();
+                        foreach (object view in views)
+                        {
+                            if (view == null) continue;
+                            object c1 = ReadProp(view, "Content");
+                            EnqueueUiNode(queue, seen, c1);
+                            object uiView = ReadField(view, "_uiView");
+                            object c2 = uiView == null ? null : ReadProp(uiView, "Content");
+                            EnqueueUiNode(queue, seen, c2);
+                            if (getRoot != null)
+                            {
+                                object seed = c1 != null ? c1 : c2;
+                                if (seed != null && (depObjType == null || depObjType.IsInstanceOfType(seed)))
+                                {
+                                    try { EnqueueUiNode(queue, seen, getRoot.Invoke(null, new object[] { seed })); }
+                                    catch (Exception) { }
+                                }
+                            }
+                        }
+
+                        while (queue.Count > 0)
+                        {
+                            object node = queue.Dequeue();
+                            if (node == null) continue;
+                            if (depObjType != null && !depObjType.IsInstanceOfType(node)) continue;
+
+                            if (getBehaviors != null)
+                            {
+                                try
+                                {
+                                    System.Collections.IEnumerable behaviors =
+                                        getBehaviors.Invoke(null, new object[] { node }) as System.Collections.IEnumerable;
+                                    if (behaviors != null)
+                                    {
+                                        foreach (object b in behaviors) AddUniqueHost(hosts, b);
+                                    }
+                                }
+                                catch (Exception) { }
+                            }
+
+                            if (getVisualCount != null && getVisualChild != null)
+                            {
+                                try
+                                {
+                                    object cntObj = getVisualCount.Invoke(null, new object[] { node });
+                                    int cnt = cntObj is int ? (int)cntObj : 0;
+                                    for (int i = 0; i < cnt && seen.Count < 4096; i++)
+                                    {
+                                        object child = getVisualChild.Invoke(null, new object[] { node, i });
+                                        EnqueueUiNode(queue, seen, child);
+                                    }
+                                }
+                                catch (Exception) { }
+                            }
+
+                            if (getLogicalChildren != null)
+                            {
+                                try
+                                {
+                                    System.Collections.IEnumerable lkids =
+                                        getLogicalChildren.Invoke(null, new object[] { node }) as System.Collections.IEnumerable;
+                                    if (lkids != null)
+                                    {
+                                        foreach (object child in lkids)
+                                        {
+                                            EnqueueUiNode(queue, seen, child);
+                                            if (seen.Count >= 4096) break;
+                                        }
+                                    }
+                                }
+                                catch (Exception) { }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+
+            try
+            {
+                if (Singleton<SeapowerUI.WindowHostManager>.InstanceExists(false))
+                    AddUniqueHost(hosts, Singleton<SeapowerUI.WindowHostManager>.Instance.CurrentHost);
+            }
+            catch (Exception) { }
+
+            return hosts;
+        }
+
+        private static JObject TryMatchLaunchWarningBox(
+            LinearCampaignMapViewModel vm, object box, out ICommand command)
         {
             command = null;
-            if (vm == null || !IsCampaignMission(vm.SelectedMission)
-                || !Singleton<SeapowerUI.WindowHostManager>.InstanceExists(false)) return null;
-            SeapowerUI.WindowHost host = Singleton<SeapowerUI.WindowHostManager>.Instance.CurrentHost;
-            if (host == null || host.Windows == null || host.Windows.Count == 0) return null;
-            object box = host.Windows[host.Windows.Count - 1];
             if (box == null || box.GetType().FullName != "SeapowerUI.ViewModels.MessageBoxViewModel") return null;
             foreach (string button in new string[] { "Acknowledge", "Cancel" })
             {
@@ -958,6 +1151,24 @@ namespace SeaPowerAgentBridge
                     command = candidate;
                 warning["enabled"] = command != null;
                 return warning;
+            }
+            return null;
+        }
+
+        // The two game dialogs resume launch on opposite buttons. Match the
+        // actual callback, owner, selected event and window, never localized text.
+        private static JObject LaunchWarning(LinearCampaignMapViewModel vm, out ICommand command)
+        {
+            command = null;
+            if (vm == null || !IsCampaignMission(vm.SelectedMission)) return null;
+            List<SeapowerUI.WindowHost> hosts = CollectWindowHosts();
+            for (int i = 0; i < hosts.Count; i++)
+            {
+                SeapowerUI.WindowHost host = hosts[i];
+                if (host == null || host.Windows == null || host.Windows.Count == 0) continue;
+                object box = host.Windows[host.Windows.Count - 1];
+                JObject match = TryMatchLaunchWarningBox(vm, box, out command);
+                if (match != null) return match;
             }
             return null;
         }
