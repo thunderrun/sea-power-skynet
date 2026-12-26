@@ -240,55 +240,58 @@ class Singleton<T> where T : new() {
     public static T Instance = new T();
     public static bool InstanceExists(bool create) { return true; }
 }
-namespace UnityEngine {
-    class Object {
-        public static object[] Views = new object[0];
-        public static object[] FindObjectsOfType(Type t) {
-            if (t == typeof(NoesisView)) return Views;
-            return new object[0];
-        }
-    }
-}
-class NoesisView {
-    public object Content { get; set; }
-    public object _uiView;
-}
 namespace Noesis {
-    class DependencyObject {
-        public List<object> VisualChildren = new List<object>();
-        public List<object> LogicalChildren = new List<object>();
-        public List<object> Behaviors = new List<object>();
+    class BaseComponent {
+        public bool IsDisposed { get; set; }
     }
-    static class VisualTreeHelper {
-        public static object GetRoot(object node) { return node; }
-        public static int GetChildrenCount(object node) {
-            DependencyObject d = node as DependencyObject;
-            return d == null ? 0 : d.VisualChildren.Count;
-        }
-        public static object GetChild(object node, int index) {
-            return ((DependencyObject)node).VisualChildren[index];
-        }
+    class DependencyObject : BaseComponent {
+        public int NonUiTouchCount;
     }
-    static class LogicalTreeHelper {
-        public static System.Collections.IEnumerable GetChildren(object node) {
-            DependencyObject d = node as DependencyObject;
-            return d == null ? null : d.LogicalChildren;
+    class Visual : DependencyObject {
+        DependencyObject _visualParent;
+        public bool FailOnParentAccess;
+        protected DependencyObject VisualParent {
+            get {
+                if (FailOnParentAccess) throw new Exception("disposed VisualParent accessed");
+                return _visualParent;
+            }
         }
+        public void SetVisualParent(DependencyObject parent) { _visualParent = parent; }
     }
-}
-namespace Noesis.Interactivity {
-    static class Interaction {
-        public static System.Collections.IEnumerable GetBehaviors(object node) {
-            Noesis.DependencyObject d = node as Noesis.DependencyObject;
-            return d == null ? null : d.Behaviors;
-        }
+    class UIElement : Visual {
+        public List<object> Bindings = new List<object>();
+    }
+    class FrameworkElement : UIElement {
+        public FrameworkElement Parent { get; set; }
     }
 }
 namespace SeapowerUI {
     class WindowHostManager { public WindowHost CurrentHost = new WindowHost(); }
-    class WindowHost { public List<object> Windows = new List<object>(); }
+    class WindowHost {
+        public List<object> Windows = new List<object>();
+        public void Open(object sender, EventArgs args) {}
+    }
+    class CustomCommandBinding {
+        public Delegate Executed;
+        public Delegate CanExecute;
+    }
+    static class RoutedCommandHandler {
+        public static int Calls;
+        public static System.Collections.IEnumerable GetCustomCommandBindings(Noesis.UIElement element) {
+            if (element == null) throw new Exception("null UIElement passed to GetCustomCommandBindings");
+            if (element.IsDisposed) throw new Exception("disposed UIElement passed to GetCustomCommandBindings");
+            Calls++;
+            return element.Bindings;
+        }
+    }
+    class LinearCampaignView : Noesis.FrameworkElement {
+        public static LinearCampaignView Instance;
+    }
 }
 namespace SeapowerUI.ViewModels {
+    class MenuSystemViewModel : Singleton<MenuSystemViewModel> {
+        public Noesis.FrameworkElement RootControl { get; set; }
+    }
     class MessageBoxViewModel {
         public string Header { get; set; }
         public string Message { get; set; }
@@ -353,14 +356,16 @@ static class Campaign {
         // CurrentHost stays stale/empty (simulating return from a previous mission).
         Check(Singleton<SeapowerUI.WindowHostManager>.Instance.CurrentHost.Windows.Count == 0, "stale host empty");
 
-        // Live campaign WindowHost is attached to a child inside the active NoesisView tree.
+        // Live campaign WindowHost is bound on an ancestor UIElement across a VisualParent boundary
+        // where logical Parent is null.
         var liveHost = new SeapowerUI.WindowHost();
-        var child = new Noesis.DependencyObject();
-        child.Behaviors.Add(liveHost);
-        var root = new Noesis.DependencyObject();
-        root.VisualChildren.Add(child);
-        var view = new NoesisView { Content = root };
-        UnityEngine.Object.Views = new object[] { view };
+        var hostElement = new Noesis.UIElement();
+        hostElement.Bindings.Add(new SeapowerUI.CustomCommandBinding {
+            Executed = new EventHandler(liveHost.Open)
+        });
+        var campaignView = new SeapowerUI.LinearCampaignView();
+        campaignView.SetVisualParent(hostElement);
+        SeapowerUI.LinearCampaignView.Instance = campaignView;
 
         var box = new SeapowerUI.ViewModels.MessageBoxViewModel { Header = "Unassigned Aircraft" };
         var cmd = Callback(box, "<ShowUnassignedAircraftNoAirbaseWarning>b__1");
@@ -369,7 +374,7 @@ static class Campaign {
 
         var result = PlaySelectedMission(new JObject());
         var warning = result["launchWarning"] as JObject;
-        Check(warning != null, "warning detected on live Noesis host");
+        Check(warning != null, "warning detected on live ancestor WindowHost");
         Check((string)warning["action"] == "launch_anyway", "warning action is launch_anyway");
         Check(!(bool)result["submitted"] && !Extensions.Loading, "launch blocked without leaving transition stuck");
 
@@ -382,6 +387,38 @@ static class Campaign {
         liveHost.Windows.RemoveAt(1);
         var ack = Acknowledge(req);
         Check((bool)ack["executed"] && cmd.Calls == 1, "launch_anyway executed on live host");
+
+        // Non-UIElement ancestor (DependencyObject / Visual) must never be passed to GetCustomCommandBindings.
+        var plainVisual = new Noesis.Visual();
+        plainVisual.SetVisualParent(hostElement);
+        var depOnly = new Noesis.DependencyObject();
+        campaignView.SetVisualParent(depOnly);
+        SeapowerUI.RoutedCommandHandler.Calls = 0;
+        var nonUiHosts = CollectCampaignWindowHosts();
+        Check(nonUiHosts.Count == 0 && SeapowerUI.RoutedCommandHandler.Calls == 1, "non-UIElement stops cleanly without binding lookup");
+
+        // Disposed LinearCampaignView.Instance must stop immediately before touching bindings or VisualParent.
+        campaignView.IsDisposed = true;
+        campaignView.FailOnParentAccess = true;
+        SeapowerUI.RoutedCommandHandler.Calls = 0;
+        Check(CollectCampaignWindowHosts().Count == 0 && SeapowerUI.RoutedCommandHandler.Calls == 0, "disposed view skipped");
+
+        // Disposed ancestor must halt traversal cleanly without touching its bindings or VisualParent.
+        campaignView.IsDisposed = false;
+        campaignView.FailOnParentAccess = false;
+        hostElement.IsDisposed = true;
+        hostElement.FailOnParentAccess = true;
+        campaignView.SetVisualParent(hostElement);
+        SeapowerUI.RoutedCommandHandler.Calls = 0;
+        Check(CollectCampaignWindowHosts().Count == 0 && SeapowerUI.RoutedCommandHandler.Calls == 1, "disposed ancestor skipped");
+
+        // VisualParent cycle must terminate cleanly without hanging.
+        hostElement.IsDisposed = false;
+        hostElement.FailOnParentAccess = false;
+        hostElement.SetVisualParent(campaignView);
+        campaignView.SetVisualParent(hostElement);
+        var cycleHosts = CollectCampaignWindowHosts();
+        Check(cycleHosts.Count == 1 && object.ReferenceEquals(cycleHosts[0], liveHost), "cycle terminates and finds live host");
     }
 }
 """

@@ -925,42 +925,6 @@ namespace SeaPowerAgentBridge
             return ReadField(vm, "_historicalReinforcementNotice") as LinearCampaignHistoricalReinforcementViewModel;
         }
 
-        private static Type FindRuntimeType(string fullName)
-        {
-            if (string.IsNullOrEmpty(fullName)) return null;
-            bool hasDot = fullName.IndexOf('.') >= 0;
-            System.Reflection.Assembly[] asms = AppDomain.CurrentDomain.GetAssemblies();
-            for (int i = 0; i < asms.Length; i++)
-            {
-                System.Reflection.Assembly asm = asms[i];
-                if (asm == null) continue;
-                try
-                {
-                    Type t = asm.GetType(fullName, false);
-                    if (t != null) return t;
-                }
-                catch (Exception) { }
-            }
-            if (!hasDot)
-            {
-                for (int i = 0; i < asms.Length; i++)
-                {
-                    System.Reflection.Assembly asm = asms[i];
-                    if (asm == null) continue;
-                    Type[] types;
-                    try { types = asm.GetTypes(); }
-                    catch (Exception) { continue; }
-                    for (int j = 0; j < types.Length; j++)
-                    {
-                        Type t = types[j];
-                        if (t != null && string.Equals(t.Name, fullName, StringComparison.Ordinal))
-                            return t;
-                    }
-                }
-            }
-            return null;
-        }
-
         private static bool MarkReferenceSeen(Dictionary<int, List<object>> seen, object obj)
         {
             if (obj == null) return false;
@@ -992,135 +956,139 @@ namespace SeaPowerAgentBridge
             hosts.Add(host);
         }
 
-        private static void EnqueueUiNode(Queue<object> queue, Dictionary<int, List<object>> seen, object node)
+        private static bool IsDisposedNoesisObject(object node)
         {
-            if (node == null || seen.Count >= 4096) return;
-            if (MarkReferenceSeen(seen, node)) queue.Enqueue(node);
+            if (node == null) return true;
+            try
+            {
+                object disposed = ReadProp(node, "IsDisposed");
+                if (disposed is bool && (bool)disposed) return true;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private static void AddHostsFromDelegate(List<SeapowerUI.WindowHost> hosts, Delegate handler)
+        {
+            if (handler == null) return;
+            AddUniqueHost(hosts, handler.Target);
+            Delegate[] list = null;
+            try { list = handler.GetInvocationList(); }
+            catch (Exception) { list = null; }
+            if (list == null) return;
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (list[i] != null) AddUniqueHost(hosts, list[i].Target);
+            }
+        }
+
+        private static void CollectHostsAlongAncestors(
+            object start,
+            MethodInfo getBindings,
+            Type bindingArgType,
+            Dictionary<int, List<object>> seen,
+            List<SeapowerUI.WindowHost> hosts)
+        {
+            object node = start;
+            int depth = 0;
+            while (node != null && depth < 64)
+            {
+                depth++;
+                if (IsDisposedNoesisObject(node)) break;
+                if (!MarkReferenceSeen(seen, node)) break;
+
+                if (getBindings != null && (bindingArgType == null || bindingArgType.IsInstanceOfType(node)))
+                {
+                    try
+                    {
+                        System.Collections.IEnumerable bindings =
+                            getBindings.Invoke(null, new object[] { node }) as System.Collections.IEnumerable;
+                        if (bindings != null)
+                        {
+                            foreach (object binding in bindings)
+                            {
+                                if (binding == null) continue;
+                                AddHostsFromDelegate(hosts, ReadField(binding, "Executed") as Delegate);
+                                AddHostsFromDelegate(hosts, ReadField(binding, "CanExecute") as Delegate);
+                            }
+                        }
+                    }
+                    catch (Exception) { }
+                }
+
+                object next = null;
+                try { next = ReadProp(node, "VisualParent"); }
+                catch (Exception) { next = null; }
+                if (next == null)
+                {
+                    try { next = ReadProp(node, "Parent"); }
+                    catch (Exception) { next = null; }
+                }
+                node = next;
+            }
         }
 
         // WindowHostManager.CurrentHost is only assigned in WindowHost..ctor, so after returning
-        // from a mission to the campaign map it can point at a stale or empty host while the live
-        // campaign NoesisView owns the active WindowHost where launch warnings actually open.
-        private static List<SeapowerUI.WindowHost> CollectWindowHosts()
+        // from a mission to the campaign map it can point at a stale or empty host. Launch warnings
+        // open via WindowHostCommands.OpenWindowCommand.Execute(box, LinearCampaignView.Instance),
+        // which bubbles upward along VisualParent/Parent to the ancestor WindowHost's registered
+        // RoutedCommandHandler bindings — so we walk only that ancestor chain, never NoesisView trees.
+        private static List<SeapowerUI.WindowHost> CollectCampaignWindowHosts()
         {
             List<SeapowerUI.WindowHost> hosts = new List<SeapowerUI.WindowHost>();
             try
             {
-                Type nvType = FindRuntimeType("NoesisView");
-                Type unityObjType = FindRuntimeType("UnityEngine.Object");
-                Type depObjType = FindRuntimeType("Noesis.DependencyObject");
-                Type visualTreeType = FindRuntimeType("Noesis.VisualTreeHelper");
-                Type logicalTreeType = FindRuntimeType("Noesis.LogicalTreeHelper");
-                Type interactionType = FindRuntimeType("Noesis.Interactivity.Interaction");
-
                 BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-                System.Reflection.MethodInfo findObjects = unityObjType == null ? null :
-                    unityObjType.GetMethod("FindObjectsOfType", staticFlags, null, new Type[] { typeof(Type) }, null);
-                System.Reflection.MethodInfo getRoot = visualTreeType == null ? null :
-                    visualTreeType.GetMethod("GetRoot", staticFlags);
-                System.Reflection.MethodInfo getVisualCount = visualTreeType == null ? null :
-                    visualTreeType.GetMethod("GetChildrenCount", staticFlags);
-                System.Reflection.MethodInfo getVisualChild = visualTreeType == null ? null :
-                    visualTreeType.GetMethod("GetChild", staticFlags);
-                System.Reflection.MethodInfo getLogicalChildren = logicalTreeType == null ? null :
-                    logicalTreeType.GetMethod("GetChildren", staticFlags);
-                System.Reflection.MethodInfo getBehaviors = interactionType == null ? null :
-                    interactionType.GetMethod("GetBehaviors", staticFlags);
-
-                if (nvType != null && findObjects != null)
+                Assembly gameAsm = typeof(LinearCampaignMapViewModel).Assembly;
+                Type rchType = gameAsm.GetType("SeapowerUI.RoutedCommandHandler", false);
+                MethodInfo getBindings = rchType == null ? null :
+                    rchType.GetMethod("GetCustomCommandBindings", staticFlags);
+                Type bindingArgType = null;
+                if (getBindings != null)
                 {
-                    object found = null;
-                    try { found = findObjects.Invoke(null, new object[] { nvType }); }
-                    catch (Exception) { found = null; }
-                    System.Collections.IEnumerable views = found as System.Collections.IEnumerable;
-                    if (views != null)
+                    ParameterInfo[] ps = getBindings.GetParameters();
+                    if (ps == null || ps.Length != 1) getBindings = null;
+                    else bindingArgType = ps[0].ParameterType;
+                }
+
+                if (getBindings != null)
+                {
+                    Dictionary<int, List<object>> seen = new Dictionary<int, List<object>>();
+
+                    Type lcvType = gameAsm.GetType("SeapowerUI.LinearCampaignView", false);
+                    FieldInfo lcvInstField = lcvType == null ? null : lcvType.GetField("Instance", staticFlags);
+                    object campaignView = lcvInstField == null ? null : lcvInstField.GetValue(null);
+                    CollectHostsAlongAncestors(campaignView, getBindings, bindingArgType, seen, hosts);
+
+                    Type menuVmType = gameAsm.GetType("SeapowerUI.ViewModels.MenuSystemViewModel", false);
+                    if (menuVmType != null && menuVmType.BaseType != null)
                     {
-                        Queue<object> queue = new Queue<object>();
-                        Dictionary<int, List<object>> seen = new Dictionary<int, List<object>>();
-                        foreach (object view in views)
+                        MethodInfo existsMethod = menuVmType.BaseType.GetMethod(
+                            "InstanceExists", staticFlags, null, new Type[] { typeof(bool) }, null);
+                        if (existsMethod != null)
                         {
-                            if (view == null) continue;
-                            object c1 = ReadProp(view, "Content");
-                            EnqueueUiNode(queue, seen, c1);
-                            object uiView = ReadField(view, "_uiView");
-                            object c2 = uiView == null ? null : ReadProp(uiView, "Content");
-                            EnqueueUiNode(queue, seen, c2);
-                            if (getRoot != null)
+                            object existsObj = existsMethod.Invoke(null, new object[] { false });
+                            if (existsObj is bool && (bool)existsObj)
                             {
-                                object seed = c1 != null ? c1 : c2;
-                                if (seed != null && (depObjType == null || depObjType.IsInstanceOfType(seed)))
+                                object menuVm = null;
+                                PropertyInfo instProp = menuVmType.BaseType.GetProperty("Instance", staticFlags);
+                                if (instProp != null) menuVm = instProp.GetValue(null, null);
+                                if (menuVm == null)
                                 {
-                                    try { EnqueueUiNode(queue, seen, getRoot.Invoke(null, new object[] { seed })); }
-                                    catch (Exception) { }
+                                    FieldInfo instField = menuVmType.BaseType.GetField("Instance", staticFlags);
+                                    if (instField != null) menuVm = instField.GetValue(null);
                                 }
-                            }
-                        }
-
-                        while (queue.Count > 0)
-                        {
-                            object node = queue.Dequeue();
-                            if (node == null) continue;
-                            if (depObjType != null && !depObjType.IsInstanceOfType(node)) continue;
-
-                            if (getBehaviors != null)
-                            {
-                                try
-                                {
-                                    System.Collections.IEnumerable behaviors =
-                                        getBehaviors.Invoke(null, new object[] { node }) as System.Collections.IEnumerable;
-                                    if (behaviors != null)
-                                    {
-                                        foreach (object b in behaviors) AddUniqueHost(hosts, b);
-                                    }
-                                }
-                                catch (Exception) { }
-                            }
-
-                            if (getVisualCount != null && getVisualChild != null)
-                            {
-                                try
-                                {
-                                    object cntObj = getVisualCount.Invoke(null, new object[] { node });
-                                    int cnt = cntObj is int ? (int)cntObj : 0;
-                                    for (int i = 0; i < cnt && seen.Count < 4096; i++)
-                                    {
-                                        object child = getVisualChild.Invoke(null, new object[] { node, i });
-                                        EnqueueUiNode(queue, seen, child);
-                                    }
-                                }
-                                catch (Exception) { }
-                            }
-
-                            if (getLogicalChildren != null)
-                            {
-                                try
-                                {
-                                    System.Collections.IEnumerable lkids =
-                                        getLogicalChildren.Invoke(null, new object[] { node }) as System.Collections.IEnumerable;
-                                    if (lkids != null)
-                                    {
-                                        foreach (object child in lkids)
-                                        {
-                                            EnqueueUiNode(queue, seen, child);
-                                            if (seen.Count >= 4096) break;
-                                        }
-                                    }
-                                }
-                                catch (Exception) { }
+                                object rootControl = menuVm == null ? null : ReadProp(menuVm, "RootControl");
+                                CollectHostsAlongAncestors(rootControl, getBindings, bindingArgType, seen, hosts);
                             }
                         }
                     }
                 }
             }
             catch (Exception) { }
-
-            try
-            {
-                if (Singleton<SeapowerUI.WindowHostManager>.InstanceExists(false))
-                    AddUniqueHost(hosts, Singleton<SeapowerUI.WindowHostManager>.Instance.CurrentHost);
-            }
-            catch (Exception) { }
-
             return hosts;
         }
 
@@ -1161,11 +1129,27 @@ namespace SeaPowerAgentBridge
         {
             command = null;
             if (vm == null || !IsCampaignMission(vm.SelectedMission)) return null;
-            List<SeapowerUI.WindowHost> hosts = CollectWindowHosts();
+
+            SeapowerUI.WindowHost currentHost = null;
+            try
+            {
+                if (Singleton<SeapowerUI.WindowHostManager>.InstanceExists(false))
+                    currentHost = Singleton<SeapowerUI.WindowHostManager>.Instance.CurrentHost;
+            }
+            catch (Exception) { currentHost = null; }
+            if (currentHost != null && currentHost.Windows != null && currentHost.Windows.Count > 0)
+            {
+                JObject currentMatch = TryMatchLaunchWarningBox(
+                    vm, currentHost.Windows[currentHost.Windows.Count - 1], out command);
+                if (currentMatch != null) return currentMatch;
+            }
+
+            List<SeapowerUI.WindowHost> hosts = CollectCampaignWindowHosts();
             for (int i = 0; i < hosts.Count; i++)
             {
                 SeapowerUI.WindowHost host = hosts[i];
-                if (host == null || host.Windows == null || host.Windows.Count == 0) continue;
+                if (host == null || object.ReferenceEquals(host, currentHost)
+                    || host.Windows == null || host.Windows.Count == 0) continue;
                 object box = host.Windows[host.Windows.Count - 1];
                 JObject match = TryMatchLaunchWarningBox(vm, box, out command);
                 if (match != null) return match;
