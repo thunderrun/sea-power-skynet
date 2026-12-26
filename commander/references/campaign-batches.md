@@ -4,7 +4,7 @@ Use this mode only for an explicit full-information request. The ordinary player
 
 ## Check the installation
 
-From the [Skynet release](https://github.com/thunderrun/sea-power-skynet/releases/latest), run Install.bat and Setup-Headless.bat. Both plugins ship together. Use PowerShell 7.4 or later and start Steam first. These commands assume the default installation, a valid campaign starting file and a fresh output folder.
+From a checkout of [sea-power-skynet](https://github.com/thunderrun/sea-power-skynet) (`main`), run `Install.bat` and `Setup-Headless.bat`. Both prebuilt plugins ship together in `payload/`. Use PowerShell 7.4 or later and start Steam first. These commands assume the default installation, a valid campaign starting file and a fresh output folder.
 
 ```powershell
 $sky = Join-Path $env:LOCALAPPDATA 'SeaPowerSkynet'

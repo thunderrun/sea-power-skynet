@@ -1,6 +1,6 @@
 # Sea Power Skynet
 
-**English** · [简体中文](README.zh-CN.md)　|　[Download for Windows x64](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip) · [Release notes and SHA-256](https://github.com/thunderrun/sea-power-skynet/releases/latest)
+**English** · [简体中文](README.zh-CN.md)　|　[Prebuilt payload & SHA-256](payload/SHA256SUMS) · [Build & test](tools/README.md)
 
 ![Sea Power Skynet — a Sea Harrier flying above HMS Hermes at sunset](assets/skynet-banner.png)
 
@@ -24,10 +24,10 @@ Skynet posts live updates in chat during the mission and summarizes the results 
 
 ## Get running
 
-You need the Windows x64 Steam game, write access to its folder and a compatible mod loader. The release ZIP includes both prebuilt plugins and a private Python runtime. No Git, compiler or system Python installation is needed.
+You need the Windows x64 Steam game, write access to its folder and a compatible mod loader. The `main` branch ships both prebuilt plugins in `payload/`, and `Install.bat` uses Python 3.11+ on PATH or auto-downloads a checksummed private runtime. No compiler is needed — clone `main` directly or ask your AI coding agent to clone it and run `Install.bat`.
 
 1. **Prepare the loader once.** If you already use Keel or [standalone AnchorChain](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html), keep it. Otherwise subscribe to [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) on Steam, open its Workshop folder under `steamapps\workshop\content\1286220\3835527459` and run `KeelSetup.exe` → **Install**.
-2. **Exit Sea Power.** [Download the Windows ZIP](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip), extract it to a short local path, then double-click **`Install.bat`**. It finds Steam libraries, verifies the plugins, installs the bridge and checks MCP startup. A missing loader produces a warning.
+2. **Exit Sea Power.** Clone `https://github.com/thunderrun/sea-power-skynet.git` to a short local path (or ask your AI agent to clone it), then run **`Install.bat`**. It finds Steam libraries, verifies the plugins, installs the bridge and checks MCP startup. A missing loader produces a warning.
 3. **Open Mods in the game.** Enable your loader and **Sea Power Agent Bridge**, then restart the game. Enable only one copy of the bridge if you also use a Workshop version.
 4. **Double-click `Check.bat`** at the main menu. Look for `MCP OK` and `Live game bridge OK`. An offline result means the local client started but the game connection is still unverified.
 
@@ -61,12 +61,12 @@ Look for `advanced_seconds` and `target_reached`. Each run writes a journal unde
 | Task | Action |
 | --- | --- |
 | Steam detection failed | In PowerShell, run `.\Install.bat -GameDirectory "D:\SteamLibrary\steamapps\common\Sea Power"` with your game folder. Use a physical directory without junctions. |
-| Update | Close the game and bridge clients, extract the new release and run `Install.bat` again. It keeps custom settings, persona, portraits and translations. Replaced files are backed up under `%LOCALAPPDATA%\SeaPowerSkynet\backups`. |
+| Update | Close the game and bridge clients, run `git pull` on `main` (or ask your AI agent to update) and run `Install.bat` again. It keeps custom settings, persona, portraits and translations. Replaced files are backed up under `%LOCALAPPDATA%\SeaPowerSkynet\backups`. |
 | Diagnose | The mod lives under `Sea Power_Data\StreamingAssets\dsh-spmcp`. Inspect `BepInEx\Keel-report.txt` or `BepInEx\LogOutput.log`. `Check.bat` returns 0 for a live match, 2 for an offline or incomplete setup, and 1 for an error. |
 | Remove | Exit the game and run `Uninstall.bat`. It restores replaced originals and keeps edited files, backups, the private runtime and the optional lab. Remove any client entry you added (for Codex, `codex mcp remove seapower`) and review the copied skill separately. Save any lab results before deleting leftover files. |
 
 ## Development
 
-The three source histories are preserved in this repository. See [credits and licenses](CREDITS.md) and [build and test instructions](tools/README.md). GitHub's automatic source archives omit the bundled Python ZIP. The source installer uses Python 3.11+ on PATH or downloads a checksummed private copy.
+The three source histories are preserved in this repository. See [credits and licenses](CREDITS.md) and [build and test instructions](tools/README.md). The installer uses Python 3.11+ on PATH or downloads a checksummed private copy.
 
 This unofficial project requires your own copy of Sea Power. No Steam game files are distributed.

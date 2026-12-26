@@ -1,6 +1,6 @@
 # Sea Power Skynet ｜ 海权天网
 
-[English](README.md) · **简体中文**　|　[下载 Windows x64 安装包](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip) · [版本说明与 SHA-256 校验值](https://github.com/thunderrun/sea-power-skynet/releases/latest)
+[English](README.md) · **简体中文**　|　[预编译插件与 SHA-256 校验值](payload/SHA256SUMS) · [编译与测试说明](tools/README.md)
 
 ![海权天网｜夕阳下，一架海鹞战机飞越皇家海军“竞技神”号航空母舰](assets/skynet-banner.png)
 
@@ -24,10 +24,10 @@ Skynet 在聊天中实时汇报任务进展，并在任务结束后总结结果�
 
 ## 安装与首次启动
 
-需要 Windows x64、Steam 版游戏、游戏目录写入权限，以及兼容的模组加载器。安装包内含编译好的两个插件和独立的 Python 运行环境，无需另装 Git、编译器或系统版 Python。
+需要 Windows x64、Steam 版游戏、游戏目录写入权限，以及兼容的模组加载器。`main` 分支的 `payload/` 目录已包含编译好的两个插件，`Install.bat` 会自动使用 PATH 中的 Python 3.11+ 或自动下载并校验独立运行环境，无需编译器。你可以直接克隆 `main`，也可以让 AI 智能体克隆并运行 `Install.bat`。
 
 1. **首次使用先装加载器。** 已装好 Keel 或[独立版 AnchorChain](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html) 的玩家可以跳过。其他玩家请在 Steam 订阅 [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459)，打开创意工坊目录 `steamapps\workshop\content\1286220\3835527459`，运行 `KeelSetup.exe`，点击 **Install**。
-2. **退出游戏。** [下载 Windows 安装包](https://github.com/thunderrun/sea-power-skynet/releases/latest/download/Sea-Power-Skynet-Windows-x64.zip)，解压到路径较短的本地文件夹，双击 **`Install.bat`**。程序会查找 Steam 游戏库、校验插件、部署桥接文件并测试 MCP 启动。若未找到加载器，会提示补装。
+2. **退出游戏。** 将 `https://github.com/thunderrun/sea-power-skynet.git` 克隆到路径较短的本地文件夹（或让 AI 智能体克隆），然后运行 **`Install.bat`**。程序会查找 Steam 游戏库、校验插件、部署桥接文件并测试 MCP 启动。若未找到加载器，会提示补装。
 3. **在游戏的 Mods 菜单启用模组。** 勾选加载器和 **海权 Agent 桥接（Sea Power Agent Bridge）**，重启游戏。如果还订阅了工坊版桥接插件，只启用其中一份。
 4. **进入主菜单后双击 `Check.bat`。** 同时看到 `MCP OK` 和 `Live game bridge OK` 才表示游戏连接验证通过。若显示离线，说明本机服务已启动，游戏端连接仍待检查。
 
@@ -61,12 +61,12 @@ $sky = Join-Path $env:LOCALAPPDATA 'SeaPowerSkynet'
 | 情况 | 处理方法 |
 | --- | --- |
 | 找不到 Steam 游戏 | 在 PowerShell 中执行 `.\Install.bat -GameDirectory "D:\SteamLibrary\steamapps\common\Sea Power"`，换成真实的游戏路径，避免使用目录联接。 |
-| 更新版本 | 退出游戏和使用桥接的客户端，解压新版，重新运行 `Install.bat`。自定义设置、角色说明、头像和翻译会保留。被替换的文件备份在 `%LOCALAPPDATA%\SeaPowerSkynet\backups`。 |
+| 更新版本 | 退出游戏和使用桥接的客户端，在 `main` 分支执行 `git pull`（或让 AI 智能体拉取更新），重新运行 `Install.bat`。自定义设置、角色说明、头像和翻译会保留。被替换的文件备份在 `%LOCALAPPDATA%\SeaPowerSkynet\backups`。 |
 | 排查连接 | 模组目录为 `Sea Power_Data\StreamingAssets\dsh-spmcp`。可查看 `BepInEx\Keel-report.txt` 或 `BepInEx\LogOutput.log`。`Check.bat` 返回 0 表示在线且版本匹配，2 表示离线或依赖不全，1 表示出错。 |
 | 卸载 | 退出游戏，运行 `Uninstall.bat`。程序会还原被替换的原文件，并保留手动改过的文件、备份、独立 Python 和实验室。客户端配置和技能需单独处理。Codex 可用 `codex mcp remove seapower` 移除服务。清理剩余目录前请保存需要的实验结果。 |
 
 ## 开发与来源
 
-本仓库保留了三个原项目的提交历史。详见[来源与许可](CREDITS.md)和[编译测试说明](tools/README.md)。GitHub 自动生成的源码包不含 Python 压缩包。使用源码安装时，程序会寻找 PATH 中的 Python 3.11 或更新版本，缺少时再下载并校验独立运行环境。
+本仓库保留了三个原项目的提交历史。详见[来源与许可](CREDITS.md)和[编译测试说明](tools/README.md)。安装程序会寻找 PATH 中的 Python 3.11 或更新版本，缺少时再下载并校验独立运行环境。
 
 这是非官方玩家项目。请使用自己拥有的正版游戏，发行包不含 Steam 游戏文件。
