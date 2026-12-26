@@ -19,9 +19,10 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - **Own-Unit Damage, Fires, Flooding & Fuel (`GET /units` and `GET /units/{id}`)**:
   - Own units (`mine == true`) expose `integrityPercent`, `damagePercent`, `floodingPercent`, `fireCount`, `isSinking`, `immobile`, and `fuelPercent` on both `GET /units` and `GET /units/{id}`, plus full `damage` (`capsized`, `lastInflictedDamage`, `fires[]`, `systemsTotal`, `systemsDamaged`, `systemsDestroyed`, `damagedSystems[]`) and `fuel` (`currentFuelKg`, `maxFuelKg`, `enduranceSeconds`, `rangeKm`) objects on `GET /units/{id}`. (Foreign hulls keep all of these `null`.)
   - `fireCount` reports only **active** compartment fires (not pre-allocated compartment slot count). Always monitor `damagePercent > 0`, `fireCount > 0`, `floodingPercent > 0`, `isSinking`, `immobile`, and `orderText == "Drifting"` — never rely solely on `destroyed == true`, because a burning or crippled ship remains `destroyed: false` while afloat.
-- **`GET /mission/events` Cursor Trap (CRITICAL)**:
+- **`GET /mission/events` Cursor & Rolling Buffer Trap (CRITICAL)**:
   - Native `EventLog` stores the **newest** alert at slot `0`. While `GET /mission/events` returns rows in chronological order (`oldest -> newest`), `row["index"]` is the native slot (`0 = newest`, increasing for older alerts!).
   - **NEVER** filter by `e["index"] > last_ev` (that skips every new alert after the first poll!) and **NEVER** slice by `len(ev) > seen` (breaks once the event log hits `limit=200`).
+  - Because the native buffer is capped (`limit=200` newest alerts), long missions evict older combat hits — log deduplicated `(e["time"], e["text"])` events continuously during battle loops if a complete timeline is needed.
   - Always deduplicate using a `(e["time"], e["text"])` set or monotonic `e["seq"]`.
 
 ## 2. Time Compression & Popups
@@ -30,6 +31,7 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - Setting `"compression"` internally unpauses unless `"paused": true` is also sent.
 - **Popups**:
   - Poll `GET /mission/popups` (`modalCount`, `briefingOpen`, `messagePaused`, `modals`).
+  - `POST /mission/popups/ack` accepts **only** `action`, `allow_choice`, and `validate_only` — passing `{"index": 0}` returns `HTTP 400 unknown_field`.
   - Only auto-ack informational messages during active play. Inspect `missionStatus`, `missionEnded`, `debriefOpen` and all modal actions first. In UK06 the victory popup and debrief both appeared before the native end flag changed.
   - Leave end-of-mission debriefs and choice dialogs open for inspection.
 - **Mission Recovery Points & Authored Map Zones (`GET /mission`, `GET /mission/zones`)**:
@@ -56,7 +58,7 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - **Altitude (`POST /units/{id}/altitude`)**:
   - Accepts `{"feet": N, "formation": true}` or `{"meters": M, "formation": true}` (converted internally via `SeaPower.Utils.heightInFeetToUnity` / `heightInMeterToUnity`).
   - For persisting altitude into existing waypoints, `POST /units/{id}/vertical {"mode": "preset_height", "preset": P, "update_waypoints": true}` is also available (`GET /units/{id}/vertical` lists each preset's exact `feet`/`meters`).
-  - Watch out for `move` with `height_state: "Low"` (drops Sea Harriers to ~50–200 ft) vs `height_state: "VeryLow"` (ideal for wave-top stealth strike ingress) vs `"NoChange"`.
+  - Watch out for `move` with `height_state: "Low"` (drops Sea Harriers to ~50–200 ft) vs `height_state: "VeryLow"` (ideal for wave-top stealth strike ingress) vs `"NoChange"`. Calling `move(..., height_state="VeryLow")` **without** a subsequent `POST /units/{id}/altitude {"feet": 100}` keeps aircraft wave-skimming at **`~16 ft`** (below `30–50 ft` SAM `MinAttackAltitude` floors).
 - **Speed (`POST /units/{id}/speed`)**:
   - Accepts `{"knots": K}` (`0..2500` kts for aircraft, `-10..80` kts for ships/subs).
   - Calling `move` resets an aircraft's speed to its default cruise speed (e.g., ~459 kts at altitude). Always send `speed` **after** `move`.
@@ -74,7 +76,8 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - **`attack` vs `engage` on Surface Ships**:
   - `POST /units/{ship}/attack {"target": objId, "ammo": "fr_mm-38", "shots": 1}` fires standoff anti-ship missiles/guns **without** pulling a surface ship off its pre-plotted safe/mine-clear waypoints.
   - `POST /units/{ship}/engage` on a surface ship queues an `EngageTask` that may turn/circle the ship to unmask launchers (useful for SAM defense, e.g., unmasking aft Sea Slug launchers, but always restore safe waypoints via `waypointClear` + `move` afterward!).
-- **Weapon Status**: `POST /units/{id}/weapon_status {"status": "free"|"tight"|"hold", "formation": true}`.
+- **Weapon Status**: `POST /units/{id}/weapon_status {"status": "free"|"tight"|"hold", "formation": true}` (**NOT** `POST /units/{id}/roe`, which returns `HTTP 500 unknown unit command: roe`).
+  - There is **no** `GET /units/{id}/sensors` or `GET /units/{id}/aircraft` route (`HTTP 405 Method Not Allowed`) — read `radarsOn`/`emcon` from `GET /units/{id}` and deck inventory from `GET /units/{id}/deck` or `GET /units/{id}/decktasks`.
   - Disengaging a `Weapons Free` fighter requires setting `"status": "tight"` **first**, then `POST /units/{id}/ceasefire {}`, then `rtb`/`move`. Calling `ceasefire` while still `Weapons Free` lets the AI immediately re-engage nearby hostiles.
 - **Visual Identification (`POST /units/{id}/identify`)**:
   - Accepts `{"track_id": 7017}` even when `side == "Unknown"` and `identified == false`.
@@ -117,6 +120,8 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - `POST /campaign/deploy`: Assign ships by hull name (`"Sheffield D80"`) or `instanceId` to zones (`{"clear_first": true, "assignments": {"Sheffield D80": "Radar Picket Deploy Zone", ...}}`), or use `{"mode": "auto"}` / `{"mode": "reset"}`. Verifies every ship landed in its target zone.
 - `POST /campaign/airborne`: Configure Starting Airborne Flights (`{"mode": "auto"}`, `{"mode": "clear"}`, or explicit `assignments` array). Run **after** deploying carriers/airbases so eligible aircraft sources exist.
 - `POST /campaign/select`, `POST /campaign/save`, `POST /campaign/load`, `POST /campaign/play`: Select timeline events, save/load `.sav` files under `Saves/campaigns/`, and launch the selected mission once `canPlay == true`.
+- `POST /campaign/ack`: Clear `"Unassigned Aircraft"` warning modals that block `POST /campaign/play` via `{"action": "launch_anyway", "eventName": "<EventName>"}`.
+- **Background Scene Support (`20261219T105900Z`+)**: Campaign deployment, airborne, save, and play endpoints work whenever `LinearCampaignMapViewModel` is active, even if `scene == "background"`.
 
 ## 8. Submarine Operations, Wire-Guided Torpedoes & Countermeasures
 - **Submarine Telemetry (`GET /units/{id}/sub`)**:
@@ -133,7 +138,8 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - Submarines climbing from deep water (`~400 ft`) automatically ascend toward max tube launch depth (`~250–340 ft`) to fire torpedoes. Factor this delay into snap shots and cut wires once tubes report empty (`ammo` decremented / `wiresInUse >= salvo`).
 
 ## 9. Save/Load, In-Mission Reload & Windows Shell Tips
-- `POST /mission/save {"name": "my_save"}` automatically appends `.sav` so `POST /mission/load` can reload it directly.
+- `POST /mission/save {"name": "my_save"}` (**NOT** `{"path": ...}`, which returns `HTTP 400`) automatically appends `.sav` so `POST /mission/load` can reload it directly.
+- **Loading a named `.sav` mid-mission**: Call `POST /mission/load {"path": "my_save.sav", "force": true}` (refused without `"force": true` while a mission is running). Loading mid-mission resets `missionSeconds` to `0.0` while preserving saved game state — refresh unit/track IDs afterward.
 - **In-mission restart** uses `POST /mission/load {"reload": true}`. Refresh IDs and capture starting damage again. Campaign ships can enter a mission already damaged.
 - **Campaign Load Guard & `exit_to_menu` Scene**: `POST /campaign/load` refuses while `scene == "mission"` (even with `force: true`) to avoid wedging Unity into an empty scene; exit first via `POST /mission/load {"exit_to_menu": true}` (which unloads `"mission"` onto `"background"`) or restart in place via `POST /mission/load {"reload": true}`.
 - **High compression** belongs inside a monitored `try` block. In `finally`, reread the game state and reduce speed to `x1` only if play is still running. Leave manual pauses, player choices and result screens untouched.

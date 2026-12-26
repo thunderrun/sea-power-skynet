@@ -323,6 +323,39 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn(("/units/402/detach", {}), self.posts)
         self.assertFalse(any(path == "/units/402/move" for path, _ in self.posts))
 
+    def test_strike_wave_dive_wave_skim_skips_altitude_override(self):
+        self.responses["/units/501"] = dict(
+            id=501, name="Cola 1", destroyed=False, lat=-51.10, lon=-56.25, altitude=16.0
+        )
+        argv_skim = [
+            "wave", "dive", "--leaders", "501",
+            "--lat", "-51.22", "--lon", "-56.25",
+            "--wave-skim", "--attack-range", "20",
+        ]
+        with patch.object(wave, "watch_mission", return_value=(self.ms, None)), \
+                patch.object(wave.time, "sleep"), \
+                patch.object(sys, "argv", argv_skim), \
+                redirect_stdout(io.StringIO()):
+            wave.main()
+        self.assertIn(
+            ("/units/501/move", {"lat": -51.22, "lon": -56.25, "height_state": "VeryLow", "clear": True, "detach": True}),
+            self.posts,
+        )
+        self.assertFalse(any(path == "/units/501/altitude" for path, _ in self.posts))
+
+        self.posts.clear()
+        argv_alt = [
+            "wave", "dive", "--leaders", "501",
+            "--lat", "-51.22", "--lon", "-56.25",
+            "--attack-range", "20",
+        ]
+        with patch.object(wave, "watch_mission", return_value=(self.ms, None)), \
+                patch.object(wave.time, "sleep"), \
+                patch.object(sys, "argv", argv_alt), \
+                redirect_stdout(io.StringIO()):
+            wave.main()
+        self.assertIn(("/units/501/altitude", {"feet": 100}), self.posts)
+
 
 if __name__ == "__main__":
     unittest.main()

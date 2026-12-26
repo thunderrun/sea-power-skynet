@@ -8,8 +8,10 @@ Encapsulates the hard-won fuel, altitude, stealth, and safe-RTB doctrine:
 - `sync`: Applies fuel-safe differential speeds (slow lead ~380 kts, cruise trail ~459 kts,
   never sprinting at max thrust) so multi-flight waves tighten without hitting Bingo Fuel.
 - `dive`: Executes a synchronized steep dive (360 kts) from cruise altitude to wave-top
-  (default 100 ft) outside SAM range, accelerates to `--dash-speed` (default 520 kts) once
-  all leaders drop below 500 ft, and drops compression to x1 at `--attack-range` nm.
+  (default 100 ft, or pass `--wave-skim` to leave `height_state: "VeryLow"` without an
+  explicit `/altitude` override so aircraft skim at ~16 ft below SAM floors) outside SAM
+  range, accelerates to `--dash-speed` (default 520 kts) once all leaders drop below
+  500 ft, and drops compression to x1 at `--attack-range` nm.
 - `rtb-clear`: Inspects exact `data["ammo"]` from GET /units/{id}/ammo and refuses to
   RTB bombers still carrying bombs unless `--force` is specified, preventing premature
   aborts during final attack runs.
@@ -88,11 +90,13 @@ def cmd_dive(args):
             move_body["detach"] = True
             spd_body["detach"] = True
         req(args.base, "POST", "/units/%d/move" % uid, move_body)
-        req(args.base, "POST", "/units/%d/altitude" % uid, alt_body)
+        if not args.wave_skim:
+            req(args.base, "POST", "/units/%d/altitude" % uid, alt_body)
         req(args.base, "POST", "/units/%d/speed" % uid, spd_body)
     label = "leaders" if args.keep_formations else "jets"
-    print("[DIVE INITIATED] %d %s -> %d ft @ %d kts toward (%.3f, %.3f), Radar OFF" % (
-        len(leaders), label, args.alt, args.dive_speed, args.lat, args.lon), flush=True)
+    alt_desc = "VeryLow wave-skim (~16 ft)" if args.wave_skim else "%d ft" % args.alt
+    print("[DIVE INITIATED] %d %s -> %s @ %d kts toward (%.3f, %.3f), Radar OFF" % (
+        len(leaders), label, alt_desc, args.dive_speed, args.lat, args.lon), flush=True)
 
     req(args.base, "POST", "/time", {"compression": args.watch_speed, "paused": False})
     leveled = False
@@ -126,11 +130,12 @@ def cmd_dive(args):
                     alt_body["formation"] = True
                 else:
                     spd_body["detach"] = True
-                req(args.base, "POST", "/units/%d/altitude" % uid, alt_body)
+                if not args.wave_skim:
+                    req(args.base, "POST", "/units/%d/altitude" % uid, alt_body)
                 req(args.base, "POST", "/units/%d/speed" % uid, spd_body)
             leveled = True
-            print("[DECK LEVEL] Max alt=%.0f ft -> ALL %s set to %d ft @ %d kts dash!" % (
-                max(alts), label, args.alt, args.dash_speed), flush=True)
+            print("[DECK LEVEL] Max alt=%.0f ft -> ALL %s set to %s @ %d kts dash!" % (
+                max(alts), label, alt_desc, args.dash_speed), flush=True)
 
         min_d = min(dists) if dists else 999.0
         if min_d <= args.attack_range:
@@ -203,7 +208,8 @@ def main():
     pd.add_argument("--leaders", "--units", dest="leaders", required=True, help="Comma-separated strike unit/leader IDs")
     pd.add_argument("--lat", type=float, required=True, help="Target area latitude")
     pd.add_argument("--lon", type=float, required=True, help="Target area longitude")
-    pd.add_argument("--alt", type=int, default=100, help="Wave-top ingress altitude in feet")
+    pd.add_argument("--alt", type=int, default=100, help="Wave-top ingress altitude in feet (ignored with --wave-skim)")
+    pd.add_argument("--wave-skim", action="store_true", help="Omit /altitude override so height_state=VeryLow skims at ~16 ft below SAM floors")
     pd.add_argument("--dive-speed", type=int, default=360, help="Steep dive speed in knots")
     pd.add_argument("--dash-speed", type=int, default=520, help="Low-level dash speed once leveled")
     pd.add_argument("--level-threshold", type=int, default=550, help="Altitude (ft) at which dash starts")
