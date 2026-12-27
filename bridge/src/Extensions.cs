@@ -192,27 +192,7 @@ namespace SeaPowerAgentBridge
                 object statusVal = ReadField(mm, "_missionStatus");
                 o["missionStatus"] = statusVal != null ? (JToken)Tok(statusVal.ToString()) : NullTok();
 
-                JArray objs = new JArray();
-                if (mm.Objectives != null)
-                {
-                    for (int i = 0; i < mm.Objectives.Count; i++)
-                    {
-                        MissionManager.MissionObjective ob = mm.Objectives[i];
-                        if (ob == null || ob.IsHidden) continue;
-                        JObject jo = new JObject();
-                        jo["id"] = Tok(ReadStringField(ob, "_id"));
-                        jo["text"] = Tok(CleanText(ob.Text));
-                        jo["status"] = ob.Status;
-                        jo["isMain"] = ReadBoolField(ob, "_isMain", false);
-                        jo["isCompleted"] = ReadBoolField(ob, "_isCompleted", false);
-                        jo["isFailed"] = ReadBoolField(ob, "_isFailed", false);
-                        jo["isCanceled"] = ReadBoolField(ob, "_isCanceled", false);
-                        jo["completedScore"] = ReadFloatField(ob, "_completedScore", 0f);
-                        jo["failedScore"] = ReadFloatField(ob, "_failedScore", 0f);
-                        objs.Add(jo);
-                    }
-                }
-                o["objectives"] = objs;
+                o["objectives"] = ObjectiveRows(mm.Objectives, false);
             }
             else
             {
@@ -240,6 +220,95 @@ namespace SeaPowerAgentBridge
             o["recoveryPoints"] = BuildRecoveryPointsArray(missionIni, true);
 
             return o;
+        }
+
+        private static JArray ObjectiveRows(IEnumerable<MissionManager.MissionObjective> objectives, bool debrief)
+        {
+            JArray rows = new JArray();
+            if (objectives == null) return rows;
+            foreach (MissionManager.MissionObjective ob in objectives)
+            {
+                // The result screen can include hidden objectives once they have a result.
+                if (ob == null || (ob.IsHidden && (!debrief || ob.Status == 0))) continue;
+                JObject row = new JObject();
+                row["id"] = Tok(ReadStringField(ob, "_id"));
+                row["text"] = Tok(CleanText(ob.Text));
+                row["status"] = ob.Status;
+                row["isMain"] = ReadBoolField(ob, "_isMain", false);
+                row["isCompleted"] = ReadBoolField(ob, "_isCompleted", false);
+                row["isFailed"] = ReadBoolField(ob, "_isFailed", false);
+                row["isCanceled"] = ReadBoolField(ob, "_isCanceled", false);
+                row["completedScore"] = ReadFloatField(ob, "_completedScore", 0f);
+                row["failedScore"] = ReadFloatField(ob, "_failedScore", 0f);
+                rows.Add(row);
+            }
+            return rows;
+        }
+
+        internal static JObject MissionDebrief()
+        {
+            RequireMain("mission/debrief");
+            bool inMission = SceneManager.GetActiveScene().name == "mission"
+                && Singleton<MissionManager>.InstanceExists(false) && Globals._playerTaskforce != null;
+            // Never instantiate a view model to get a report. Its constructor calculates results
+            // and touches the task force registers. Only read the window the player has open.
+            MissionDebriefViewModel vm = inMission ? GetActiveDebriefViewModel() : null;
+            JObject o = new JObject();
+            o["inMission"] = inMission;
+            o["worldGeneration"] = SessionRegistry.WorldGeneration;
+            o["debriefOpen"] = vm != null;
+            if (vm == null) return o;
+
+            o["missionStatus"] = vm.MissionStatus.ToString();
+            o["missionResult"] = vm.MissionResult.ToString();
+            o["missionScore"] = vm.MissionScore;
+            o["efficiencyPercent"] = FiniteOrNull(vm.ScorePercentage);
+            o["neutralPenalty"] = vm.MissionPlayerCivLossPenalty;
+            o["survivorsRescued"] = vm.PlayerSurvivorsRescued;
+            o["objectives"] = ObjectiveRows(vm.MissionObjectives, true);
+            o["enemyLosses"] = DebriefUnits(vm.EnemyTaskForceStatus, true);
+            o["playerUnits"] = DebriefUnits(vm.PlayerTaskForceStatus, false);
+            o["alliedUnits"] = DebriefUnits(vm.AlliedTaskForceStatus, false);
+            return o;
+        }
+
+        private static JArray DebriefUnits(IEnumerable<UnitRegister> units, bool lossesOnly)
+        {
+            JArray rows = new JArray();
+            if (units == null) return rows;
+            foreach (UnitRegister unit in units)
+            {
+                if (unit == null || (lossesOnly && !unit.IsDestroyed && !unit.IsDamaged)) continue;
+                // Keep native rows and counts. One aircraft type can have both survivors and losses.
+                JObject row = new JObject();
+                row["iniRef"] = Tok(unit.IniRef);
+                row["objectType"] = unit.ObjectType.ToString();
+                row["variantIndex"] = unit.VariantIndex;
+                row["count"] = unit.Count;
+                row["isDestroyed"] = unit.IsDestroyed;
+                row["isDamaged"] = unit.IsDamaged;
+                row["status"] = unit.IsDestroyed ? "Destroyed" : unit.IsDamaged ? "Damaged" : "Undamaged";
+
+                SimpleObjectParameters metadata = UnitMetadataProvider.FindCached(unit.IniFolder, unit.IniRef);
+                string className = metadata == null ? null : CleanText(metadata.ClassName);
+                // Stackable rows use a placeholder variant index, even for a single aircraft.
+                string name = metadata == null ? null : CleanText(metadata.DefaultName);
+                if (!unit.IsStackable && metadata != null && metadata._variants != null && unit.VariantIndex >= 0)
+                {
+                    // The game's IniToUnitNameConverter indexes the ordered variant values, not keys.
+                    int index = 0;
+                    foreach (VariantInfo variant in metadata._variants.Values)
+                    {
+                        if (index++ != unit.VariantIndex) continue;
+                        name = CleanText(variant.ObjectName) ?? name;
+                        break;
+                    }
+                }
+                row["name"] = Tok(name ?? className ?? unit.IniRef);
+                row["className"] = Tok(className);
+                rows.Add(row);
+            }
+            return rows;
         }
 
         internal static JObject MissionEvents(JObject query)

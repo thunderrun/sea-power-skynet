@@ -1134,6 +1134,13 @@ namespace SeaPowerAgentBridge
                     return OnMain(delegate { return Extensions.MissionState(); });
                 }
                 string mOp = seg[1];
+                if (mOp == "debrief")
+                {
+                    if (seg.Length != 2)
+                        throw new ApiException(404, "not_found", "expected /mission/debrief", false);
+                    if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                    return OnMain(delegate { return Extensions.MissionDebrief(); });
+                }
                 if (mOp == "zones")
                 {
                     if (seg.Length != 2)
@@ -1172,7 +1179,7 @@ namespace SeaPowerAgentBridge
                     return OnMain(delegate { return Extensions.MissionLoad(req); });
                 }
                 throw new ApiException(404, "not_found",
-                    "expected /mission, /mission/zones, /mission/events, /mission/popups, /mission/popups/ack, /mission/save or /mission/load", false);
+                    "expected /mission, /mission/debrief, /mission/zones, /mission/events, /mission/popups, /mission/popups/ack, /mission/save or /mission/load", false);
             }
 
             if (head == "campaign")

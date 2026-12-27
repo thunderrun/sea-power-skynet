@@ -1,10 +1,11 @@
 """Offline bridge regressions. No live game or HTTP service required."""
 
 import io
+import json
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -170,6 +171,50 @@ class MonitorTests(unittest.TestCase):
             with patch.object(sys, "argv", ["wave", "sync", "--leaders", "1"]), redirect_stdout(io.StringIO()):
                 wave.main()
         self.assertEqual(self.posts, [])
+
+    def test_debrief_cli_reads_only_the_report_and_preserves_rows(self):
+        report = dict(debriefOpen=True, missionStatus="Victory", missionResult="DecisiveVictory",
+                      missionScore=967, efficiencyPercent=1000, neutralPenalty=0,
+                      survivorsRescued=0, objectives=[dict(id="carrier", isCompleted=False)],
+                      enemyLosses=[dict(name="Invincible R05", count=1, isDamaged=True)],
+                      playerUnits=[dict(name="A-4P", count=2, isDestroyed=True),
+                                   dict(name="Santísima Trinidad D-2", count=1, isDestroyed=False)],
+                      alliedUnits=[])
+        for data in (report, dict(debriefOpen=False, inMission=True)):
+            with (
+                self.subTest(debriefOpen=data["debriefOpen"]),
+                patch.object(ops, "req", return_value=dict(ok=True, data=data)) as request,
+                patch.object(sys, "argv", ["sp_ops.py", "debrief", "--base", "test"]),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                ops.main()
+                self.assertEqual(json.loads(output.getvalue()), data)
+                request.assert_called_once_with("test", "GET", "/mission/debrief")
+
+    def test_debrief_preserves_non_ascii_names_on_legacy_consoles(self):
+        data = dict(debriefOpen=True, playerUnits=[dict(name="Santísima Trinidad D-2")])
+        self.responses["/mission/debrief"] = data
+        with (
+            io.TextIOWrapper(io.BytesIO(), encoding="ascii", write_through=True) as output,
+            redirect_stdout(output),
+            patch.object(sys, "argv", ["sp_ops.py", "debrief"]),
+        ):
+            ops.main()
+            self.assertEqual(json.loads(output.buffer.getvalue()), data)
+        self.assertEqual(self.posts, [])
+
+    def test_debrief_unavailable_is_distinct_from_closed(self):
+        for response in (dict(ok=False, error="route unavailable"), dict(ok=True, data={})):
+            with (
+                patch.object(ops, "req", return_value=response) as request,
+                patch.object(sys, "argv", ["sp_ops.py", "debrief"]),
+                redirect_stderr(io.StringIO()) as error,
+                self.assertRaises(SystemExit) as exit_code,
+            ):
+                ops.main()
+            self.assertEqual(exit_code.exception.code, 1)
+            self.assertIn("/mission/debrief", error.getvalue())
+            request.assert_called_once_with(ops.DEFAULT_BASE, "GET", "/mission/debrief")
 
     def test_exit_requires_actual_debrief_and_no_modal_or_transition(self):
         self.ms.update(missionStatus="Victory")

@@ -61,6 +61,14 @@ HTTP → MiniHttp → Api.Dispatch → (Watch.Matches? Watch.Handle : DispatchCo
 
 `GET /mission` 和 `sp_mission` 的只读字段 `radioForcesNormalTime` 表示游戏是否正因无线电剧情强制以正常速度运行。值为 `true` 时应等剧情结束后再恢复加速。任务场景外该值为 `false`。实际倍率和暂停状态分别读取 `timeCompression` 和 `paused`。
 
+### 战后报告
+
+`GET /mission/debrief`（MCP `sp_mission_debrief({})`）只读当前打开的战后报告。仅显示胜负弹窗时，或报告已关闭时，响应中的 `data` 只有 `inMission`、`worldGeneration` 和 `debriefOpen: false`。接口不会打开报告、确认弹窗或退出任务。
+
+报告打开时，`missionStatus` 表示任务胜负，`missionResult` 表示最终评级。另有得分 `missionScore`、效率百分比 `efficiencyPercent`、中立方损失扣分 `neutralPenalty`、获救人数 `survivorsRescued` 和目标列表 `objectives`。
+
+`enemyLosses` 只列出受损或被摧毁的敌方单位。`playerUnits` 和 `alliedUnits` 也包含完好的单位。按 `status` 区分 `Damaged`、`Destroyed` 和 `Undamaged`，按 `count` 累加数量。同型号飞机的损失和幸存数量可能分列多行。若找不到具体单位名称，`name` 会回退到类别名或 `iniRef`。
+
 ### 线性战役事件
 
 从 `GET /campaign/deployment` 的 `missions` 中找到已解锁的事件。简报和结局等非战斗事件的 `isMission` 为 `false`，`missionIndex` 为空。用完整的 `eventName` 选择，例如 `POST /campaign/select {"mission":"Mission4"}`。选择会触发游戏原生的阅读和解锁检查。若只想验证参数，加上 `"validate_only":true`。

@@ -22,4 +22,6 @@ Distilled from live Falklands 1982 campaign victories (*UK03: Carriers at War*, 
 
 Install or symlink this folder into your agent's skills directory (for example `~/.gemini/config/skills/seapower-tactical-play` or a workspace `.agents/skills/seapower-tactical-play`), and ensure the `dsh-seapower-mcp` bridge is running on `http://127.0.0.1:19080`.
 
+To read the current After Action Report, run `python -X utf8 scripts/sp_ops.py debrief` from this folder or use `sp_mission_debrief` in your MCP client. The CLI prints JSON. If the report is closed, it returns `debriefOpen: false`. Reading leaves the report and any outstanding choices untouched.
+
 For an explicitly requested full-information batch, follow the [isolated runner guide](references/campaign-batches.md). The runner uses a private game profile and local mailbox. It requires no HTTP server.

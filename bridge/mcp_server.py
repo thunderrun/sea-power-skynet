@@ -1285,6 +1285,12 @@ def t_mission(args):
     return call("GET", "/mission")
 
 
+def t_mission_debrief(args):
+    if args:
+        raise ValueError("sp_mission_debrief takes no arguments")
+    return call("GET", "/mission/debrief")
+
+
 def t_mission_zones(args):
     return call("GET", "/mission/zones")
 
@@ -3364,10 +3370,21 @@ TOOLS = [
             "Use missionSeconds for the active session clock (elapsedSeconds may span retries). "
             "While radioForcesNormalTime is true, wait for the radio sequence to finish before restoring speed. "
             "Refresh cached unit IDs when worldGeneration changes. Check missionStatus and debriefOpen "
-            "even if the native missionEnded flag remains false."
+            "even if the native missionEnded flag remains false. When debriefOpen is true, "
+            "use sp_mission_debrief for the after-action report."
         ),
         "inputSchema": {"type": "object", "properties": {}, "required": []},
         "handler": t_mission,
+    },
+    {
+        "name": "sp_mission_debrief",
+        "description": (
+            "Read the player-visible after-action report while the mission debrief is open, "
+            "including the outcome, objectives, enemy losses, allied units and score. "
+            "This never opens or dismisses a screen. Check debriefOpen before using the results."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        "handler": t_mission_debrief,
     },
     {
         "name": "sp_mission_zones",

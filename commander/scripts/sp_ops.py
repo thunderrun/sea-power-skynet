@@ -9,6 +9,7 @@ Usage:
   python sp_ops.py decks    [--base URL]
   python sp_ops.py campaign [--base URL]
   python sp_ops.py ack      [--base URL]
+  python sp_ops.py debrief  [--base URL]
   python sp_ops.py exit-debrief [--base URL]
   python sp_ops.py watch    [SECONDS] [--speed N] [--base URL]
 """
@@ -151,6 +152,17 @@ def watch_mission(base, auto_ack=True):
     if ms.get("paused"):
         return ms, "WATCH STOPPED: game paused"
     return ms, None
+
+
+def read_debrief(base):
+    """Read only the current after-action report, leaving the game and its dialogs untouched."""
+    response = req(base, "GET", "/mission/debrief")
+    if not response.get("ok"):
+        raise RuntimeError("Cannot read /mission/debrief: %s" % (response.get("error") or response))
+    data = response.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("debriefOpen"), bool):
+        raise RuntimeError("Invalid /mission/debrief response: expected a boolean debriefOpen")
+    return data
 
 
 def exit_debrief(base, timeout=60):
@@ -489,7 +501,7 @@ def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
 def main():
     p = argparse.ArgumentParser(description="Zero-cheat Sea Power tactical status & deck CLI")
     p.add_argument("cmd", nargs="?", default="status",
-                   choices=["status", "decks", "campaign", "ack", "watch", "exit-debrief"])
+                   choices=["status", "decks", "campaign", "ack", "watch", "debrief", "exit-debrief"])
     p.add_argument("seconds", nargs="?", type=int, default=45, help="Watch duration in seconds (for 'watch')")
     p.add_argument("--base", default=DEFAULT_BASE, help="Bridge base URL")
     p.add_argument("--flagship", type=int, default=None, help="Explicit flagship unit ID for range/bearing reference")
@@ -506,6 +518,16 @@ def main():
         cmd_campaign(args.base)
     elif args.cmd == "ack":
         print(json.dumps(ack_non_choice_popups(args.base)))
+    elif args.cmd == "debrief":
+        try:
+            data = read_debrief(args.base)
+        except (RuntimeError, OSError, json.JSONDecodeError) as exc:
+            p.exit(1, "%s\n" % exc)
+        try:
+            print(json.dumps(data, indent=2, ensure_ascii=False))
+        except UnicodeEncodeError:
+            # Legacy Windows code pages may lack characters in localized unit names.
+            print(json.dumps(data, indent=2))
     elif args.cmd == "exit-debrief":
         try:
             print("DEBRIEF_EXITED: scene=%s" % exit_debrief(args.base))

@@ -1,4 +1,5 @@
 """Offline tests for PR 3: Mission & Campaign Lifecycle isolation, scene safety, and C# invariants."""
+import json
 import pathlib
 import re
 import sys
@@ -32,6 +33,7 @@ LIFECYCLE_WRITES = (
 
 LIFECYCLE_READS = (
     "sp_mission",
+    "sp_mission_debrief",
     "sp_mission_events",
     "sp_popups",
     "sp_campaign_deployment",
@@ -173,6 +175,33 @@ class McpLifecycleDispatchTests(unittest.TestCase):
                 result = mcp_server.TOOLS_BY_NAME["sp_mission"]["handler"]({})
                 bridge.assert_called_once_with("GET", "/mission")
                 self.assertIs(result["data"]["radioForcesNormalTime"], forced)
+
+    def test_debrief_is_discoverable_and_rejects_actions(self):
+        name = "sp_mission_debrief"
+        entry = api_catalog.find({"query": "debrief", "limit": 1})["tools"][0]
+        self.assertEqual(entry["name"], name)
+        self.assertTrue(entry["readOnly"])
+        spec = mcp_server.TOOLS_BY_NAME[name]
+        self.assertEqual(spec["inputSchema"]["properties"], {})
+        self.assertFalse(spec["inputSchema"]["additionalProperties"])
+        with mock.patch.object(mcp_server, "call") as bridge:
+            result = mcp_server.handle_tools_call({"name": name, "arguments": {"exit_to_menu": True}})
+            self.assertTrue(result["isError"])
+            bridge.assert_not_called()
+
+    def test_debrief_reads_current_report_each_time_and_preserves_errors(self):
+        replies = [
+            {"ok": True, "data": {"debriefOpen": True, "inMission": True, "worldGeneration": 3,
+                                  "missionResult": "DecisiveVictory", "missionScore": 967}},
+            {"ok": True, "data": {"debriefOpen": False, "inMission": False, "worldGeneration": 4}},
+            {"ok": False, "http_status": 404, "error": {"code": "not_found", "message": "Unsupported endpoint"}},
+        ]
+        with mock.patch.object(mcp_server, "call", side_effect=replies) as bridge:
+            for reply in replies:
+                result = mcp_server.handle_tools_call({"name": "sp_mission_debrief"})
+                self.assertEqual(result["isError"], not reply["ok"])
+                self.assertEqual(json.loads(result["content"][0]["text"]), reply)
+            self.assertEqual(bridge.call_args_list, [mock.call("GET", "/mission/debrief")] * len(replies))
 
     def test_mission_and_campaign_tool_dispatch(self):
         cases = [

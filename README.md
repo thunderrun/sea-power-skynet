@@ -41,6 +41,8 @@ Try this first in a new conversation with your connected agent.
 
 > Check the Sea Power connection with sp_ping. Tell me the game version and whether a scenario is loaded. Do not issue any game orders.
 
+With the After Action Report open, call `sp_mission_debrief({})` or run `python -X utf8 commander/scripts/sp_ops.py debrief` from the repository root. This reads the grade, score, objectives and unit losses without closing the report. When the report is closed, the bridge returns `debriefOpen: false` and omits the results.
+
 The bridge can change game state. Keep `127.0.0.1:19080` local, use a trusted client and save before granting control. Installation does not start gameplay, enable reveal-all, edit Steam settings or connect an AI account.
 
 ## Optional windowless lab
