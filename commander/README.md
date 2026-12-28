@@ -25,3 +25,19 @@ Install or symlink this folder into your agent's skills directory (for example `
 To read the current After Action Report, run `python -X utf8 scripts/sp_ops.py debrief` from this folder or use `sp_mission_debrief` in your MCP client. The CLI prints JSON. If the report is closed, it returns `debriefOpen: false`. Reading leaves the report and any outstanding choices untouched.
 
 For an explicitly requested full-information batch, follow the [isolated runner guide](references/campaign-batches.md). The runner uses a private game profile and local mailbox. It requires no HTTP server.
+
+## Campaign repairs and rearming
+
+Select an unlocked, unfinished mission on the campaign map. From this directory, list the ships and preview either order.
+
+```console
+python -X utf8 scripts/sp_ops.py campaign
+python -X utf8 scripts/sp_ops.py campaign-repair --ship "General Belgrano C-4" --validate-only
+python -X utf8 scripts/sp_ops.py campaign-rearm --ship "Santísima Trinidad D-2" --validate-only
+```
+
+Use one exact campaign instance ID or a unique full hull name. The equivalent MCP tools are `sp_campaign_repair` and `sp_campaign_rearm`. Pass `{"ship":"General Belgrano C-4","validate_only":true}` to preview eligibility, the game's quote and any point cost. Some campaigns include rearming with repairs.
+
+Save a checkpoint before dispatch. **Removing the validation flag sends and confirms the order.** This can select the ship's task force and take the ship out of deployment. A successful receipt has both `executed` and `verified` set to true. New orders report `service`, `started`, `ready` and, when available, `portId`. Immediate repairs may have no schedule.
+
+Run `campaign` again to check the roster and mission readiness. The game reports both services under `isUnderRepair` for the selected mission date. If a request times out or verification fails, inspect the campaign before retrying. Use `sp_campaign_save` to keep a named campaign save.

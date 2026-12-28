@@ -43,6 +43,8 @@ Skynet 在聊天中实时汇报任务进展，并在任务结束后总结结果�
 
 打开战后报告后，调用 `sp_mission_debrief({})`，或在仓库根目录运行 `python -X utf8 commander/scripts/sp_ops.py debrief`，即可读取评级、得分、任务目标和各方损失。读取不会关闭报告。报告未打开时，桥接插件返回 `debriefOpen: false`，不包含战果。
 
+在战役地图上，调用 `sp_campaign_repair({"ship":"General Belgrano C-4","validate_only":true})` 可预览送修条件。补充弹药用 `sp_campaign_rearm`。派舰离队前请先核对费用和预计归队时间。详见[战役送修与补给](bridge/doc/layer1_bridge.md#战役送修与补给)。
+
 桥接插件可以改变游戏状态。请将 `127.0.0.1:19080` 限于本机使用，只接入信任的客户端，交出控制权前先存档。安装程序不会自动开局、开启全图可见、修改 Steam 设置或登录 AI 账号。
 
 ## 可选功能 · 无窗口实验室

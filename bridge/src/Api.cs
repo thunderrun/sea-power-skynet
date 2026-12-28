@@ -1197,6 +1197,11 @@ namespace SeaPowerAgentBridge
                         if (method != "POST") throw MethodNotAllowed(method, path, "POST");
                         return OnMain(delegate { return Campaign.Deploy(req); });
                     }
+                    if (cOp == "repair" || cOp == "rearm")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Campaign.ServiceShip(req, cOp); });
+                    }
                     if (cOp == "airborne")
                     {
                         if (method != "POST") throw MethodNotAllowed(method, path, "POST");
@@ -1229,7 +1234,7 @@ namespace SeaPowerAgentBridge
                     }
                 }
                 throw new ApiException(404, "not_found",
-                    "expected /campaign/deployment, /campaign/deploy, /campaign/airborne, /campaign/select, /campaign/ack, /campaign/play, /campaign/load or /campaign/save", false);
+                    "expected /campaign/deployment, /campaign/deploy, /campaign/repair, /campaign/rearm, /campaign/airborne, /campaign/select, /campaign/ack, /campaign/play, /campaign/load or /campaign/save", false);
             }
 
             if (head == "environment")

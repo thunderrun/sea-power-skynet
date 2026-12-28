@@ -8,6 +8,8 @@ Usage:
   python sp_ops.py status   [--base URL] [--flagship ID] [--no-auto-ack]
   python sp_ops.py decks    [--base URL]
   python sp_ops.py campaign [--base URL]
+  python sp_ops.py campaign-repair --ship SHIP [--validate-only] [--base URL]
+  python sp_ops.py campaign-rearm  --ship SHIP [--validate-only] [--base URL]
   python sp_ops.py ack      [--base URL]
   python sp_ops.py debrief  [--base URL]
   python sp_ops.py exit-debrief [--base URL]
@@ -26,6 +28,7 @@ import urllib.request
 
 DEFAULT_BASE = "http://127.0.0.1:19080"
 DEFAULT_STATE = os.path.join(tempfile.gettempdir(), "seapower_tactical_watch_state.json")
+SHIP_SERVICE_PATHS = {"campaign-repair": "/campaign/repair", "campaign-rearm": "/campaign/rearm"}
 DISCRETE_COMPRESSIONS = (1, 2, 5, 10, 20, 50, 100)
 
 
@@ -458,9 +461,34 @@ def cmd_campaign(base):
         ships = [s.get("name") for s in (z.get("ships") or [])]
         print("  Zone %-16s (%s): %s | %s" % (
             z.get("id"), z.get("label"), z.get("countSummary"), ", ".join(ships) or "empty"))
+    for force in d.get("taskForces") or []:
+        for ship in force.get("units") or []:
+            if ship.get("isAirUnit") or not ship.get("instanceId"):
+                continue
+            status = ship.get("damage") or "unknown"
+            if ship.get("isUnderRepair"):
+                status += " | " + (ship.get("serviceCountdown") or "in service").replace("\n", " ")
+            print("  %s [%s] | %s" % (ship.get("name"), ship["instanceId"], status))
     air = d.get("startingAirborne") or {}
     for s in air.get("summaries") or []:
         print("  Airborne: %s (%s)" % (s.get("summary"), s.get("details") or "none"))
+
+
+def service_ship(base, command, ship, validate_only):
+    """Send one campaign order. Never retry a write when the receipt is unclear."""
+    path = SHIP_SERVICE_PATHS[command]
+    response = req(base, "POST", path, {"ship": ship, "validate_only": validate_only})
+    data = response.get("data") if isinstance(response, dict) else None
+    if not isinstance(data, dict) or response.get("ok") is not True or data.get("refused"):
+        raise RuntimeError("%s failed: %s" % (path, json.dumps(response)))
+    if validate_only:
+        confirmed = data.get("validated") is True and data.get("executed") is False
+    else:
+        confirmed = data.get("executed") is True and data.get("verified") is True
+    if not confirmed:
+        raise RuntimeError("%s unconfirmed. Check /campaign/deployment before retrying. %s"
+                           % (path, json.dumps(data)))
+    return data
 
 
 def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
@@ -501,14 +529,21 @@ def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
 def main():
     p = argparse.ArgumentParser(description="Zero-cheat Sea Power tactical status & deck CLI")
     p.add_argument("cmd", nargs="?", default="status",
-                   choices=["status", "decks", "campaign", "ack", "watch", "debrief", "exit-debrief"])
-    p.add_argument("seconds", nargs="?", type=int, default=45, help="Watch duration in seconds (for 'watch')")
+                   choices=["status", "decks", "campaign", *SHIP_SERVICE_PATHS, "ack", "watch", "debrief", "exit-debrief"])
+    p.add_argument("seconds", nargs="?", type=int, help="Watch duration in seconds (for 'watch', default 45)")
     p.add_argument("--base", default=DEFAULT_BASE, help="Bridge base URL")
+    p.add_argument("--ship", action="append", help="One campaign instanceId or unique exact hull name for repair or rearm")
+    p.add_argument("--validate-only", action="store_true", help="Check repair or rearm eligibility without dispatching the ship")
     p.add_argument("--flagship", type=int, default=None, help="Explicit flagship unit ID for range/bearing reference")
     p.add_argument("--speed", type=int, default=None, help="Optional time compression for 'watch'")
     p.add_argument("--no-auto-ack", action="store_true", help="Do not auto-ack popups during status")
     p.add_argument("--state-file", default=DEFAULT_STATE, help="Shared watcher ship roster for status/watch")
     args = p.parse_args()
+    if args.cmd in SHIP_SERVICE_PATHS:
+        if args.seconds is not None or not args.ship or len(args.ship) != 1 or not args.ship[0].strip():
+            p.error("%s requires exactly one --ship with an instanceId or exact hull name" % args.cmd)
+    elif args.ship or args.validate_only:
+        p.error("--ship and --validate-only are for campaign-repair and campaign-rearm")
 
     if args.cmd == "status":
         cmd_status(args.base, flagship_id=args.flagship, auto_ack=not args.no_auto_ack, state_file=args.state_file)
@@ -518,9 +553,12 @@ def main():
         cmd_campaign(args.base)
     elif args.cmd == "ack":
         print(json.dumps(ack_non_choice_popups(args.base)))
-    elif args.cmd == "debrief":
+    elif args.cmd == "debrief" or args.cmd in SHIP_SERVICE_PATHS:
         try:
-            data = read_debrief(args.base)
+            if args.cmd == "debrief":
+                data = read_debrief(args.base)
+            else:
+                data = service_ship(args.base, args.cmd, args.ship[0], args.validate_only)
         except (RuntimeError, OSError, json.JSONDecodeError) as exc:
             p.exit(1, "%s\n" % exc)
         try:
@@ -534,7 +572,7 @@ def main():
         except RuntimeError as exc:
             p.exit(1, "%s\n" % exc)
     elif args.cmd == "watch":
-        cmd_watch(args.base, args.seconds, args.speed, args.state_file)
+        cmd_watch(args.base, 45 if args.seconds is None else args.seconds, args.speed, args.state_file)
 
 
 if __name__ == "__main__":

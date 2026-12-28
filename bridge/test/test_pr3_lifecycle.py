@@ -25,6 +25,8 @@ LIFECYCLE_WRITES = (
     "sp_campaign_select",
     "sp_campaign_ack",
     "sp_campaign_deploy",
+    "sp_campaign_repair",
+    "sp_campaign_rearm",
     "sp_campaign_airborne",
     "sp_campaign_save",
     "sp_campaign_load",
@@ -133,7 +135,8 @@ class LifecycleIsolationTests(unittest.TestCase):
     def test_sp_raw_cannot_bypass_lifecycle_boundary(self):
         t_world = _ticket(["world"])
         bridge = _fake_bridge()
-        for path in ("/mission/load", "/campaign/play", "/campaign/ack", "/campaign/load", "/campaign/deploy"):
+        for path in ("/mission/load", "/campaign/play", "/campaign/ack", "/campaign/load", "/campaign/deploy",
+                     "/campaign/repair", "/campaign/rearm", "//campaign/repair", "//campaign/rearm"):
             with self.assertRaisesRegex(ValueError, "lifecycle boundary", msg=path):
                 ticket_api.guard(t_world, "sp_raw", {"method": "POST", "path": path, "body": {}}, bridge)
         # Read-only GET on /mission and /campaign/deployment remains allowed.
@@ -167,6 +170,36 @@ class McpLifecycleDispatchTests(unittest.TestCase):
     def test_timeout_for_lifecycle_routes(self):
         for path in ("/mission/load", "/mission/save", "/campaign/load", "/campaign/save", "/campaign/play", "/campaign/ack"):
             self.assertGreaterEqual(mcp_server.timeout_for(path), 30.0, path)
+
+    def test_campaign_service_accepts_one_ship_and_forwards_validate_only(self):
+        for action in ("repair", "rearm"):
+            name = "sp_campaign_" + action
+            entry = api_catalog.find({"query": "campaign " + action, "limit": 1})["tools"][0]
+            self.assertEqual(entry["name"], name)
+            self.assertFalse(entry["workerAllowed"])
+            schema = mcp_server.TOOLS_BY_NAME[name]["inputSchema"]
+            self.assertEqual(schema["required"], ["ship"])
+            self.assertEqual(set(schema["properties"]), {"ship", "validate_only"})
+            self.assertFalse(schema["additionalProperties"])
+            for args in ({"ship": "General Belgrano C-4", "validate_only": True},
+                         {"ship": "tf_join_m10_taskforce1vessel1"},
+                         {"ship": "Santísima Trinidad D-2", "validate_only": False}):
+                with self.subTest(action=action, args=args):
+                    reply = {"ok": True, "data": {"executed": not args.get("validate_only")}}
+                    with mock.patch.object(mcp_server, "call", return_value=reply) as bridge:
+                        result = mcp_server.handle_tools_call({"name": name, "arguments": dict(args)})
+                        bridge.assert_called_once_with("POST", "/campaign/" + action, args)
+                        self.assertEqual(json.loads(result["content"][0]["text"]), reply)
+
+    def test_campaign_service_rejects_bad_selectors_and_flags_before_dispatch(self):
+        with mock.patch.object(mcp_server, "call") as bridge:
+            for name in ("sp_campaign_repair", "sp_campaign_rearm"):
+                for args in ({}, {"ship": "  "}, {"ship": 22}, {"ship": ["A", "B"]},
+                             {"ship": "A", "validate_only": "true"}, {"ship": "A", "validateOnly": True}):
+                    with self.subTest(name=name, args=args):
+                        result = mcp_server.handle_tools_call({"name": name, "arguments": args})
+                        self.assertTrue(result["isError"])
+            bridge.assert_not_called()
 
     def test_mission_radio_flag_survives_mcp_response(self):
         for forced in (True, False):

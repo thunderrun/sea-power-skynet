@@ -43,6 +43,8 @@ Try this first in a new conversation with your connected agent.
 
 With the After Action Report open, call `sp_mission_debrief({})` or run `python -X utf8 commander/scripts/sp_ops.py debrief` from the repository root. This reads the grade, score, objectives and unit losses without closing the report. When the report is closed, the bridge returns `debriefOpen: false` and omits the results.
 
+On the campaign map, preview a repair with `sp_campaign_repair({"ship":"General Belgrano C-4","validate_only":true})`. Use `sp_campaign_rearm` for ammunition. Review the quote before sending a ship away. See the [campaign commands](commander/README.md#campaign-repairs-and-rearming) for dispatch and verification.
+
 The bridge can change game state. Keep `127.0.0.1:19080` local, use a trusted client and save before granting control. Installation does not start gameplay, enable reveal-all, edit Steam settings or connect an AI account.
 
 ## Optional windowless lab

@@ -6,6 +6,7 @@ from pathlib import Path
 CONTROL = {'sp_ticket_create','sp_ticket_report','sp_ticket_destroy','sp_ticket_list',
            'sp_comms_send','sp_comms_window','sp_agent_panel'}
 LIFECYCLE = {'sp_mission_load','sp_campaign_select','sp_campaign_deploy','sp_campaign_airborne',
+             'sp_campaign_repair','sp_campaign_rearm',
              'sp_campaign_save','sp_campaign_load','sp_campaign_play','sp_campaign_ack'}
 READ_ONLY = set('sp_ping sp_session sp_session_fleet sp_state sp_units sp_unit sp_ammo sp_weapons sp_deck sp_sub sp_towed_sonar_state sp_ecm_state sp_vertical_state sp_tracks sp_tracks_brief sp_waypoints sp_taskforces sp_validate_attack sp_airborne sp_decktasks sp_screenshot sp_map_view sp_map_units sp_map_to_geo sp_plot_measure sp_plot_drawings sp_watch_list sp_watch_get sp_watch_events sp_comms_state sp_comms_page sp_environment sp_formations sp_mission sp_mission_debrief sp_mission_zones sp_mission_events sp_popups sp_campaign_deployment'.split())
 ALIASES = {'sp_speed':'sp_set_speed'}

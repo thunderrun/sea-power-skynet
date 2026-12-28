@@ -1345,6 +1345,35 @@ def t_campaign_deploy(args):
     })
 
 
+CAMPAIGN_SERVICE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ship": {"type": "string", "minLength": 1,
+                 "description": "Exact campaign instanceId or unique full hull name from sp_campaign_deployment."},
+        "validate_only": {"type": "boolean", "default": False,
+                          "description": "Check eligibility without sending the ship away."},
+    },
+    "required": ["ship"],
+    "additionalProperties": False,
+}
+
+
+def _campaign_service(path, args):
+    # Direct MCP calls bypass ticket validation. Reject misspelled dry-run flags before dispatch.
+    ticket_api.validate(args, CAMPAIGN_SERVICE_SCHEMA)
+    if not args["ship"].strip():
+        raise ValueError("ship must not be blank")
+    return _write(path, args)
+
+
+def t_campaign_repair(args):
+    return _campaign_service("/campaign/repair", args)
+
+
+def t_campaign_rearm(args):
+    return _campaign_service("/campaign/rearm", args)
+
+
 def t_campaign_airborne(args):
     return _write("/campaign/airborne", {
         "mode": args.get("mode"),
@@ -3504,6 +3533,24 @@ TOOLS = [
             "required": [],
         },
         "handler": t_campaign_deploy,
+    },
+    {
+        "name": "sp_campaign_repair",
+        "description": (
+            "Send one ship for repair from the linear campaign screen. Check sp_campaign_deployment "
+            "for repair status and changes to mission readiness. Excluded from tactical worker tickets."
+        ),
+        "inputSchema": CAMPAIGN_SERVICE_SCHEMA,
+        "handler": t_campaign_repair,
+    },
+    {
+        "name": "sp_campaign_rearm",
+        "description": (
+            "Send one ship for rearm from the linear campaign screen. Check sp_campaign_deployment "
+            "for changes to mission readiness. Use sp_rearm for in-mission resupply. Excluded from tactical worker tickets."
+        ),
+        "inputSchema": CAMPAIGN_SERVICE_SCHEMA,
+        "handler": t_campaign_rearm,
     },
     {
         "name": "sp_campaign_airborne",

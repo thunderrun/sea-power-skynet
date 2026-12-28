@@ -81,6 +81,19 @@ HTTP → MiniHttp → Api.Dispatch → (Watch.Matches? Watch.Handle : DispatchCo
 
 地图来源的 `ships` 按当前 `shipPlan` 汇总。清单未提供的警告、编辑权限和摘要字段为 `null`。先检查 `selectedMission.canEdit`，再用返回的区域 ID 和 `"validate_only":true` 验证分配。
 
+### 战役送修与补给
+
+先选中一个已解锁、尚未完成的作战任务。读取 `GET /campaign/deployment`，从 `taskForces[].units[]` 取得舰艇的 `instanceId` 或唯一的完整舰名。建议先另存战役。
+
+| 操作 | HTTP | MCP |
+|---|---|---|
+| 送修 | `POST /campaign/repair` | `sp_campaign_repair` |
+| 补充弹药 | `POST /campaign/rearm` | `sp_campaign_rearm` |
+
+两个命令都接受 `{"ship":"General Belgrano C-4","validate_only":true}`。预览只检查资格并返回 `quote` 和 `costPoints`。省略 `validate_only` 或传入 `false` 会执行游戏内的派遣和确认，可能切换当前编队、消耗点数或使该舰暂时无法部署。部分战役送修时会一并补充弹药。
+
+派遣后检查 `executed` 和 `verified` 是否均为 `true`。新工单的 `service` 标明实际操作，`started`、`ready` 和 `portId` 记录起止日期及港口。即时维修可能没有工单。再次读取部署状态，检查 `isUnderRepair`、`serviceCountdown` 和 `selectedMission.canPlay`。修理和补给共用同一个离队标志，该标志按所选任务日期计算。遇到超时或无法验证的回执，先核对战役状态，避免重复派遣。确认后可用 `POST /campaign/save` 另存进度。
+
 ### 战役提示与启动确认
 
 MCP 对应工具为 `sp_campaign_deployment`、`sp_campaign_ack` 和 `sp_campaign_play`，参数名与下列 HTTP 请求相同。确认和启动操作仅供战役控制端调用。

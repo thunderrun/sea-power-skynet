@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 namespace SeaPowerAgentBridge
 {
-    internal static class Campaign
+    internal static partial class Campaign
     {
         private static readonly BindingFlags AnyInst =
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -366,7 +366,7 @@ namespace SeaPowerAgentBridge
                                 plan.TryGetValue(instId, out assignedZone);
 
                             JObject uo = new JObject();
-                            string hullName = !string.IsNullOrEmpty(item.VariantDisplayName) ? item.VariantDisplayName : item.DisplayName;
+                            string hullName = HullName(item);
                             uo["instanceId"] = Tok(instId);
                             uo["name"] = Tok(hullName);
                             uo["displayName"] = Tok(item.DisplayName);
@@ -376,7 +376,9 @@ namespace SeaPowerAgentBridge
                             uo["isAirUnit"] = item.IsAirUnit;
                             uo["damage"] = Tok(NullIfEmpty(uRow.DamageSummaryDisplay));
                             uo["condition"] = Tok(NullIfEmpty(uRow.ManagerCondition));
-                            uo["isUnderRepair"] = uRow.IsUnderRepair;
+                            bool inService = hasStateIni && uRow.IsUnderRepair;
+                            uo["isUnderRepair"] = inService;
+                            uo["serviceCountdown"] = inService ? Tok(NullIfEmpty(uRow.RepairCountdown)) : NullTok();
                             uo["isFlagship"] = uRow.IsFlagship;
                             uo["assignedZone"] = Tok(NullIfEmpty(assignedZone));
                             uo["assignedAircraftCount"] = uRow.AssignedAircraftCount;

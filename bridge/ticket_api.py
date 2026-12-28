@@ -102,6 +102,8 @@ def guard(ticket,name,args,bridge):
             raise ValueError('API write is outside the declared resource scope')
     if name=='sp_raw':
         raw=posixpath.normpath(urllib.parse.unquote(str(args.get('path',''))).split('?')[0]).lower()
+        # normpath preserves a double leading slash, while the bridge trims all leading slashes.
+        if raw.startswith('//'):raw=raw[1:]
         if not raw.startswith('/') or raw.startswith(('/tickets','/comms','/ui')):
             raise ValueError('Raw cannot bypass ticket/comms control boundary')
         if not read_only and (raw=='/mission/load' or raw.startswith('/campaign/')):

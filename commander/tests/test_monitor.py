@@ -172,6 +172,74 @@ class MonitorTests(unittest.TestCase):
                 wave.main()
         self.assertEqual(self.posts, [])
 
+    def test_campaign_shows_service_schedule_and_instance_id_in_reserve(self):
+        ship = dict(instanceId="ship-1", name="General Belgrano C-4", damage="Moderate",
+                    isUnderRepair=True, serviceCountdown="Repairing\nAvailable 21 May 1982")
+        roster = dict(taskForces=[dict(isReserve=True, units=[ship])])
+        with patch.object(ops, "req", return_value=dict(ok=True, data=roster)) as request, \
+                redirect_stdout(io.StringIO()) as output:
+            ops.cmd_campaign("test")
+        self.assertIn("General Belgrano C-4 [ship-1] | Moderate | Repairing Available 21 May 1982", output.getvalue())
+        request.assert_called_once_with("test", "GET", "/campaign/deployment")
+
+    def test_campaign_service_targets_one_hull_and_preserves_receipt(self):
+        for action, ship in (("repair", "General Belgrano C-4"), ("rearm", "tf_join_m10_taskforce1vessel1")):
+            for validate in (True, False):
+                argv = ["sp_ops.py", "campaign-" + action, "--ship", ship, "--base", "test"]
+                if validate:
+                    argv.append("--validate-only")
+                receipt = dict(ship=ship, executed=not validate, validated=validate, verified=not validate)
+                with (
+                    self.subTest(action=action, validate=validate),
+                    patch.object(sys, "argv", argv),
+                    patch.object(ops, "req", return_value=dict(ok=True, data=receipt)) as request,
+                    redirect_stdout(io.StringIO()) as output,
+                ):
+                    ops.main()
+                    request.assert_called_once_with("test", "POST", "/campaign/" + action,
+                                                    {"ship": ship, "validate_only": validate})
+                    self.assertEqual(json.loads(output.getvalue()), receipt)
+
+    def test_campaign_service_rejects_missing_extra_or_misplaced_arguments(self):
+        for args in (["campaign-repair"], ["campaign-rearm", "--ship", "  "],
+                     ["campaign-repair", "--ship", "A", "--ship", "B"],
+                     ["campaign-repair", "10", "--ship", "A"], ["campaign", "--ship", "A"],
+                     ["exit-debrief", "--validate-only"]):
+            with (
+                self.subTest(args=args),
+                patch.object(sys, "argv", ["sp_ops.py", *args]),
+                patch.object(ops, "req") as request,
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as result,
+            ):
+                ops.main()
+            self.assertEqual(result.exception.code, 2)
+            request.assert_not_called()
+
+    def test_campaign_service_never_retries_refused_or_uncertain_orders(self):
+        for response, validate, message in (
+            (dict(ok=False, error="route unavailable"), False, "route unavailable"),
+            (dict(ok=True, data=dict(refused=True, error="already away")), False, "already away"),
+            (dict(ok=True, data=dict(executed=True, verified=False)), False, "unconfirmed"),
+            (dict(ok=True, data=dict(validated=True, executed=True)), True, "unconfirmed"),
+            (None, False, "timed out"),
+        ):
+            argv = ["sp_ops.py", "campaign-repair", "--ship", "General Belgrano C-4"]
+            if validate:
+                argv.append("--validate-only")
+            with (
+                self.subTest(message=message, validate=validate),
+                patch.object(sys, "argv", argv),
+                patch.object(ops, "req", return_value=response,
+                             side_effect=TimeoutError("timed out") if response is None else None) as request,
+                redirect_stderr(io.StringIO()) as error,
+                self.assertRaises(SystemExit) as result,
+            ):
+                ops.main()
+            self.assertEqual(result.exception.code, 1)
+            self.assertIn(message, error.getvalue())
+            request.assert_called_once()
+
     def test_debrief_cli_reads_only_the_report_and_preserves_rows(self):
         report = dict(debriefOpen=True, missionStatus="Victory", missionResult="DecisiveVictory",
                       missionScore=967, efficiencyPercent=1000, neutralPenalty=0,
