@@ -2,7 +2,7 @@ using System;
 using Newtonsoft.Json.Linq;
 using Noesis;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     /// <summary>
     /// One console window, browser shaped: a title bar with minimise / maximise / close on the

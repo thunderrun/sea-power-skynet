@@ -68,7 +68,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using Newtonsoft.Json.Linq;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class MapDraw
     {
@@ -491,7 +491,7 @@ namespace SeaPowerAgentBridge
             public double Lat;
             public double Lon;
             public string Source;
-            public bool FromUnit;
+            public bool FromUnit = false;
         }
 
         private static Plan PlanMarker(JObject req)

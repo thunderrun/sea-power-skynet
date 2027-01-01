@@ -36,6 +36,7 @@ class Trace:
         self.initial = None
         self.events, self.names, self.losses, self.objectives = Counter(), {}, {}, {}
         self.sequences, self.launches = set(), set()
+        self.sent, self.responded, self.queued = set(), set(), set()
         self.samples = []
         self.degraded = False
 
@@ -51,6 +52,13 @@ class Trace:
                         raise ValueError("The recording belongs to a different side")
                 elif "snapshot_sequence" in row and "own_units" in row:
                     self.observe(row)
+                elif row.get("event") == "command_sent":
+                    self.sent.add(row["command"]["command_id"])
+                elif row.get("command_id") and type(row.get("stage")) is int:
+                    if row["stage"] == 2:
+                        self.queued.add(row["command_id"])
+                    elif 3 <= row["stage"] <= 11:
+                        self.responded.add(row["command_id"])
                 self.offset += len(raw)
 
     def observe(self, row):
@@ -112,6 +120,9 @@ def analyze(folder, traces=None):
     if summary["run_id"] != folder.name:
         raise ValueError("Mismatched referee record")
     timeline, index = [], {}
+    readers = {}
+    commands = {side: Counter() for side in SIDES}
+    no_id = {side: Counter() for side in SIDES}
     if traces is None:
         traces = {}
     for entry in rows(folder / "decisions.jsonl"):
@@ -130,6 +141,11 @@ def analyze(folder, traces=None):
             if key not in index or index[key].get("replied") or index[key]["expired"]:
                 raise ValueError("Receipt has no matching open decision")
             index[key]["replied"] = True
+            for result in entry["results"]:
+                if result.get("command_id"):
+                    commands[entry["side"]][result["command_id"]] += 1
+                else:
+                    no_id[entry["side"]][result["status"]] += 1
             index[key]["receipts"] = dict(Counter(r["status"] for r in entry["results"]))
             index[key]["results"] = [{k: r[k] for k in ("actor_id", "op", "status", "simulation_s", "event", "reason")
                                       if k in r} for r in entry["results"]]
@@ -144,9 +160,26 @@ def analyze(folder, traces=None):
         if reader.side != side:
             raise ValueError("One recording cannot represent both sides")
         reader.update(trace)
+        readers[side] = reader
         seat["trace"] = reader.result()
         latencies = [t["response_s"] for t in timeline if t["side"] == side and t["response_s"] is not None]
         seat["median_response_s"] = round(statistics.median(latencies), 2) if latencies else None
+    # The broker records native feedback separately from the companion order log.
+    # Compare both directions. Do not publish private IDs or any hidden plot data.
+    for side, other in (SIDES, SIDES[::-1]):
+        own, opposite = readers[side], readers[other]
+        ids = set(commands[side])
+        paired = ids & own.sent & own.responded
+        crossed = ids & (opposite.sent | opposite.queued | opposite.responded)
+        audit = {"command_ids": len(ids), "matched": len(paired), "crossed": len(crossed),
+                 "repeated_ids": sum(commands[side].values()) - len(ids),
+                 "missing_feedback": len(ids - paired), "unattributed": len(own.sent - ids),
+                 "without_command_id": dict(no_id[side])}
+        audit["verified"] = bool(ids) and not any(
+            audit[k] for k in ("crossed", "repeated_ids", "missing_feedback", "unattributed")
+        ) and not (set(no_id[side]) - {"rejected"})
+        summary["seats"][side]["broker"] = audit
+    summary["broker_verified"] = all(summary["seats"][side]["broker"]["verified"] for side in SIDES)
     steps = [r["data"] for r in rows(folder/"journal.jsonl") if r["op"] == "step"]
     summary["clock_steps"] = len(steps)
     summary["clock_verified"] = bool(steps) and all(
@@ -227,6 +260,14 @@ def html(summary, watching=False):
             audit = "One Antigravity session"
         if trace["events_degraded"]:
             audit += "<br>Sea Power reported gaps in the event feed."
+        broker = seat.get("broker")
+        if broker:
+            audit += (f'<br>Broker feedback · {broker["matched"]}/{broker["command_ids"]} matched'
+                      f' · {broker["crossed"]} on the other side')
+            if broker["without_command_id"]:
+                audit += f'<br>{sum(broker["without_command_id"].values())} receipts without a command ID'
+            if not broker["verified"] and not refresh:
+                audit += "<br>Command routing could not be verified."
         lost = "".join(f'<li>{stamp(v["time_s"])} · {escape(v["name"])}</li>' for v in trace["losses"])
         losses = f"<h3>Recorded losses</h3><ul>{lost}</ul>" if lost else ""
         cards.append(f'<section class="{side}"><h2>{labels[side]}</h2><code>{escape(model)}</code>'

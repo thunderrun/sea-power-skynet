@@ -24,7 +24,7 @@ using System.IO;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     /// <summary>
     /// One observation of the world. Plain fields on purpose: this is a data carrier,

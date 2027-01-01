@@ -2,7 +2,7 @@ using System;
 using Newtonsoft.Json.Linq;
 using Noesis;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     // Uses the same painted Border/TextBlock controls as the proven console tabs.
     // Native CheckBox and ScrollViewer templates are not guaranteed in this game view.

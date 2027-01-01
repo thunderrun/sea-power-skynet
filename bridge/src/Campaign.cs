@@ -16,7 +16,7 @@ using SeapowerUI.ViewModels;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static partial class Campaign
     {

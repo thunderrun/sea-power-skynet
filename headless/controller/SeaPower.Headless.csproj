@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.1</TargetFramework>
+    <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Managed>$(SeaPowerRoot)/Sea Power_Data/Managed</Managed>
   </PropertyGroup>
@@ -9,6 +9,8 @@
            Text="Set SeaPowerRoot to your Sea Power installation or lab copy with BepInEx 5 installed." />
   </Target>
   <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="All" />
+    <Reference Include="netstandard" HintPath="$(Managed)/netstandard.dll" Private="false" />
     <Reference Include="BepInEx" HintPath="$(SeaPowerRoot)/BepInEx/core/BepInEx.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(Managed)/Newtonsoft.Json.dll" Private="false" />
     <Reference Include="Noesis.NoesisGUI" HintPath="$(Managed)/Noesis.NoesisGUI.dll" Private="false" />

@@ -7,7 +7,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     /// <summary>Parsed request, or the HTTP status that should be returned instead.</summary>
     public sealed class HttpReq

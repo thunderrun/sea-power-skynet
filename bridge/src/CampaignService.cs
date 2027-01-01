@@ -8,7 +8,7 @@ using Newtonsoft.Json.Linq;
 using SeaPower;
 using SeapowerUI.ViewModels;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static partial class Campaign
     {

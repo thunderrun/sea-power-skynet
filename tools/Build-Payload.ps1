@@ -1,18 +1,17 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-Rebuild the two Windows plugins from this checkout, without deploying to the game.
+Build Skynet Commander and the private lab controller without installing either.
 .DESCRIPTION
-Requires the .NET SDK (8+), the .NET Framework compiler, Sea Power, BepInEx 5
-and an installed AnchorChain API (Keel or standalone). Set ANCHORCHAIN_DLL
-to override the loader library search. Each bridge build has a fresh UTC stamp.
+Requires the .NET SDK (8+), Node.js 24 with npm, Python 3.11+, Sea Power and BepInEx 5.
 .EXAMPLE
 .\tools\Build-Payload.ps1 -GameDirectory 'D:\SteamLibrary\steamapps\common\Sea Power'
 #>
 [CmdletBinding()]
 param(
     [Alias('GameRoot')]
-    [string]$GameDirectory = (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Steam\steamapps\common\Sea Power')
+    [string]$GameDirectory = (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Steam\steamapps\common\Sea Power'),
+    [switch]$ReuseDependencies
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -24,14 +23,10 @@ $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $name = 'sea-power-skynet-' + [guid]::NewGuid().ToString('N')
 $scratch = [IO.Directory]::CreateDirectory((Join-Path $temp $name)).FullName
 try {
-    $bridge = Join-Path $scratch 'SeaPowerAgentBridge.dll'
-    & (Join-Path $root 'bridge\build.ps1') -GameRoot $game -Out $bridge -Release
-    $stamp = [IO.File]::ReadAllText((Join-Path $scratch 'SeaPowerAgentBridge.build')).Trim()
-    $length = (Get-Item -LiteralPath $bridge).Length
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $bridge).Hash
-    if ($stamp -cnotmatch "^\d{8}T\d{6}Z $length $hash$") {
-        throw 'Bridge build stamp does not match the compiled DLL.'
-    }
+    $options = @()
+    if ($ReuseDependencies) { $options += '--reuse-dependencies' }
+    & python.exe -B -X utf8 (Join-Path $root 'tools\build_arena.py') $game @options
+    if ($LASTEXITCODE -ne 0) { throw "Commander build failed (exit $LASTEXITCODE)." }
 
     # Keep obj, bin, and restore output outside the source tree.
     $buildArgs = @(
@@ -42,16 +37,16 @@ try {
     & $dotnet @buildArgs
     if ($LASTEXITCODE -ne 0) { throw "Controller build failed (exit $LASTEXITCODE)." }
 
-    foreach ($assembly in 'SeaPowerAgentBridge', 'SeaPower.Headless') {
+    foreach ($assembly in 'SeaPower.Headless') {
         $dll = Join-Path $scratch "$assembly.dll"
         if ([Reflection.AssemblyName]::GetAssemblyName($dll).Name -cne $assembly) {
             throw "Unexpected assembly identity in $dll"
         }
     }
     # Only these artifacts belong in the public payload. Never mirror a build folder.
-    $files = 'SeaPowerAgentBridge.dll', 'SeaPowerAgentBridge.build', 'SeaPower.Headless.dll'
+    $files = @('SeaPower.Headless.dll')
     [IO.Directory]::CreateDirectory($payload) | Out-Null
-    $checksums = foreach ($file in $files) {
+    [string[]]$checksums = foreach ($file in $files) {
         $source = Join-Path $scratch $file
         $destination = Join-Path $payload $file
         $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash.ToLowerInvariant()

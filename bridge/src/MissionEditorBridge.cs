@@ -3,7 +3,7 @@ using SeaPower;
 using SeapowerUI;
 using SeapowerUI.ViewModels;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class MissionEditorBridge
     {

@@ -7,7 +7,7 @@ using Newtonsoft.Json.Linq;
 using SeaPower;
 using UnityEngine;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     /// <summary>
     /// Carries an HTTP status and a stable machine-readable code alongside the message.
@@ -29,7 +29,7 @@ namespace SeaPowerAgentBridge
         }
     }
 
-    public static class Api
+    public static partial class Api
     {
         private static readonly BindingFlags PrivInst =
             BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -49,7 +49,7 @@ namespace SeaPowerAgentBridge
         public static string Probe3()
         {
             try { Route("GET", "/definitely-not-a-route", ""); return "{\"probe\":\"route-returned\"}"; }
-            catch (Exception e) { return "{\"probe\":\"route-catch\",\"message\":\"caught\"}"; }
+            catch (Exception) { return "{\"probe\":\"route-catch\",\"message\":\"caught\"}"; }
         }
 
         // ---------------------------------------------------------------- entry
@@ -806,6 +806,28 @@ namespace SeaPowerAgentBridge
             // by default rather than armed on an unverified classifier.
             if (!isGet) SessionRegistry.RequireStable(method + " " + path);
 
+            if (head == "commander")
+            {
+                if (isGet && seg.Length == 1)
+                {
+                    JObject filter = QueryObject(query);
+                    int? unit = null;
+                    if (filter["unit"] != null)
+                    {
+                        int parsed;
+                        if (!int.TryParse(FilterValue(query, "unit"), out parsed))
+                            throw new ApiException(400, "invalid_unit", "Expected a numeric unit id.", false);
+                        unit = parsed;
+                    }
+                    return OnMain(delegate { return CommanderMcp.Current(true).Snapshot(unit); });
+                }
+                if (isGet && seg.Length == 2 && seg[1] == "feedback")
+                    return OnMain(delegate { return CommanderMcp.Current().Feedback(); });
+                if (method == "POST" && seg.Length == 2 && seg[1] == "order")
+                    return OnMain(delegate { return CommanderMcp.Current(true).Order(req); });
+                throw new ApiException(404, "not_found", "Expected /commander, /commander/order or /commander/feedback.", false);
+            }
+
             // ---------------------------------------- plot table: map and route surface
             // Everything here reads, moves or draws on the live tactical plot
             // (MapControl), so it must run on the main thread even for the read-only
@@ -901,12 +923,12 @@ namespace SeaPowerAgentBridge
                 if (plotOp == "course")
                 {
                     if (isGet) throw MethodNotAllowed(method, path, "POST");
-                    return OnMain(delegate { return MapPlot.Course(req); });
+                    return OnMain(delegate { return CommanderPlot(req, false); });
                 }
                 if (plotOp == "clear")
                 {
                     if (isGet) throw MethodNotAllowed(method, path, "POST");
-                    return OnMain(delegate { return MapPlot.Clear(req); });
+                    return OnMain(delegate { return CommanderPlot(req, true); });
                 }
                 if (plotOp == "ruler")
                 {
@@ -1254,7 +1276,7 @@ namespace SeaPowerAgentBridge
                 if (seg.Length == 2 && seg[1] == "edit")
                 {
                     if (method != "POST") throw MethodNotAllowed(method, path, "POST");
-                    return OnMain(delegate { return Extensions.FormationEdit(req); });
+                    return OnMain(delegate { return CommanderFormation(req); });
                 }
                 throw new ApiException(404, "not_found", "expected /formations or /formations/edit", false);
             }
@@ -1321,8 +1343,12 @@ namespace SeaPowerAgentBridge
         {
             JObject o = new JObject();
             o["ok"] = true;
-            o["mod"] = "Sea Power Agent Bridge";
-            o["version"] = "0.1.0";
+            o["mod"] = "Sea Power Skynet";
+            o["version"] = "2.0.0";
+            o["engine"] = "commander";
+            o["engineVersion"] = PlayerBridge.CommanderRelease.Version;
+            o["assembly"] = typeof(Api).Assembly.GetName().Name;
+            o["broker"] = typeof(Adapter.Core.SurfaceCommandBroker).FullName;
             o["port"] = Core.Port;
             // Cached by the main thread (see Core.ProbeCache): this handler runs on the HTTP
             // thread, and reading Application.* here is what intermittently killed the game
@@ -1341,12 +1367,13 @@ namespace SeaPowerAgentBridge
         private static JObject BuildIdentity()
         {
             JObject b = new JObject();
-            b["stamp"] = BuildInfo.Stamp;
+            const string stamp = PlayerBridge.CommanderRelease.SkynetStamp;
+            b["stamp"] = stamp;
             string onDisk = null;
             string stampFile = null;
             try
             {
-                stampFile = System.IO.Path.Combine(Core.ModDir(), "SeaPowerAgentBridge.build");
+                stampFile = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(Api).Assembly.Location), "SkynetCommander.build");
                 if (System.IO.File.Exists(stampFile))
                 {
                     string text = System.IO.File.ReadAllText(stampFile).Trim();
@@ -1357,8 +1384,8 @@ namespace SeaPowerAgentBridge
             catch (Exception) { }
             if (onDisk != null) b["onDiskStamp"] = onDisk;
             // No stamp file means an older deploy or a hand copy: say "unknown", never "fresh".
-            b["staleDll"] = onDisk == null ? (bool?)null : onDisk != BuildInfo.Stamp;
-            if (onDisk != null && onDisk != BuildInfo.Stamp)
+            b["staleDll"] = onDisk == null ? (bool?)null : onDisk != stamp;
+            if (onDisk != null && onDisk != stamp)
                 b["hint"] = "the DLL in the mod folder was built later than the one this process loaded: "
                             + "close the game and start it again, then re-run /ping";
             return b;
@@ -1407,9 +1434,7 @@ namespace SeaPowerAgentBridge
         // "which objects exist" is exactly the kind of duplicate that made /map/units return zero
         // while /units returned nineteen.
 
-        /// <summary>Layer 1 gives the trigger registry the whole world; the policy layer above
-        /// decides what a caller is allowed to see. Keeping this separate from AllObjects()
-        /// means an intel-aware caller can be added later without touching the triggers.</summary>
+        /// <summary>Watches use the same player roster as ordinary unit reads.</summary>
         internal static System.Collections.IEnumerable AllObjectsForWatch()
         {
             return AllObjects();
@@ -1428,6 +1453,13 @@ namespace SeaPowerAgentBridge
             catch (Exception) { return "unknown"; }
         }
         internal static List<ObjectBase> AllObjects()
+        {
+            if (IntelRevealEnabled()) return WorldObjects();
+            if (GameMain.Instance == null || Globals._playerTaskforce == null) return new List<ObjectBase>();
+            return CommanderMcp.Current().Fleet();
+        }
+
+        private static List<ObjectBase> WorldObjects()
         {
             List<ObjectBase> result = new List<ObjectBase>();
             GameMain gm = GameMain.Instance;
@@ -1500,14 +1532,7 @@ namespace SeaPowerAgentBridge
             // filtering out missiles / markers. Accept the usual spellings.
             string allVal = FilterValue(query, "all");
             bool wantAll = allVal == "1" || allVal == "true" || allVal == "yes";
-            // P-30: ?all=1 also lists non-unit objects (missiles in flight, decoys, script
-            // markers). Those are hidden objects rather than units the player's plot shows,
-            // so the product entry refuses the request; diagnostics keeps the old behaviour.
-            // V2 DECISION (2026-11-05, owner): no intel isolation, so the diagnostics
-            // file is not a permission gate any more. ?all=1 simply lists everything.
-            if (false && wantAll && !MiniHttp.DiagnosticsEnabled)
-                throw new ApiException(403, "scope_denied",
-                    "/units?all=1 also lists non-unit objects (missiles, decoys, markers) that the player's plot never showed. It is diagnostics-only (create diagnostics.on in the mod folder). Omit 'all' to list units only.", false);
+            // Even all=1 stays within the player roster in a normal game.
             // 6: a typo used to be a silent no-op (kind=nonsense returned everything). "no
             // filter" and "a filter that matched nothing" must not look the same to a caller.
             if (!string.IsNullOrEmpty(kind) && kind != "air" && kind != "surface" && kind != "sub" && kind != "land")
@@ -1519,6 +1544,14 @@ namespace SeaPowerAgentBridge
 
             JArray arr = new JArray();
             List<ObjectBase> all = AllObjects();
+            if (!reveal && showDestroyed)
+            {
+                var ids = new HashSet<int>();
+                foreach (var member in all) ids.Add(member.UniqueID);
+                foreach (var lost in WorldObjects())
+                    if (lost != null && SafeFlag(lost, "mine") && SafeFlag(lost, "destroyed") && ids.Add(lost.UniqueID))
+                        all.Add(lost);
+            }
             for (int i = 0; i < all.Count; i++)
             {
                 ObjectBase u = all[i];
@@ -1551,7 +1584,8 @@ namespace SeaPowerAgentBridge
             JObject o = new JObject();
             o["count"] = arr.Count;
             o["units"] = arr;
-            o["intelScope"] = "player";
+            o["intelScope"] = reveal ? "referee" : "player";
+            o["source"] = reveal ? "referee" : "commander";
             o["revealSwitch"] = reveal;
             return o;
         }
@@ -1613,7 +1647,7 @@ namespace SeaPowerAgentBridge
                 o["maxForwardKnots"] = u.MaxForwardSpeedInKnots;
                 o["maxForwardSubmergedKnots"] = u.MaxForwardSpeedSubmergedInKnots;
                 o["emcon"] = SafeStr(Rx(u, "Emcon"));
-                o["radarsOn"] = SeaPowerAgentBridge.Weapons.RadarsOn(u);
+                o["radarsOn"] = SeaPowerAi.Skynet.Weapons.RadarsOn(u);
                 o["altitude"] = SafeNum(Rx(u, "Altitude"));
                 o["hasWaypoints"] = u.HasWaypoints();
                 o["waypointCount"] = u.GetNumberOfWaypoints();
@@ -1674,6 +1708,8 @@ namespace SeaPowerAgentBridge
         {
             JObject o = new JObject();
             o["id"] = u.UniqueID;
+            var actorId = CommanderMcp.ActorId(u);
+            if (actorId != null) o["actorId"] = actorId;
             // ?all=1 exposes missiles / markers / projectiles whose DisplayNameFull and
             // ClassName can throw rather than return null, so go through Rx (which catches)
             // and mark what kind of object this actually is.
@@ -1723,8 +1759,7 @@ namespace SeaPowerAgentBridge
                 o["altitude"] = JValue.CreateNull();
                 o["speedKts"] = JValue.CreateNull();
                 o["positionSource"] = "withheld";
-                o["positionNote"] = "contact only: this hull is not on your own side and the " + IntelPolicy.RevealSwitchFile
-                    + " switch is off, so its position is withheld. /tracks reports the plotted estimate instead.";
+                o["positionNote"] = "Foreign position withheld. Use /tracks for the plotted estimate.";
                 // REVIEW (round 2, important 8): the object layer used to name a detected foreign
                 // hull while /tracks reported Unknown for the same contact - two routes answering the
                 // same question differently, which is the ISS-004 defect the track layer was built to
@@ -1980,16 +2015,14 @@ private static bool IsRefused(JToken result)
         // P-29/P-38: GET /units/{id}/ammo and /sub answered with an enemy hull's magazine
         // and battery. Nothing in the game's own plot shows those, so handing them to an
         // agent turns a prompt injection into a force multiplier. Every read of *internal*
-        // state goes through VisibilityOf, and the only thing that can lift it is a file an
-        // operator creates - not a flag the caller can pass.
+        // state goes through VisibilityOf. Only a verified private lab can enable
+        // referee visibility before its first mailbox batch.
         internal static bool IntelRevealEnabled()
         {
-            try
-            {
-                return System.IO.File.Exists(System.IO.Path.Combine(Core.ModDir(), IntelPolicy.RevealSwitchFile));
-            }
-            catch (Exception) { return false; }
+            return RefereeMode;
         }
+
+        private static bool RefereeMode;
 
         private static ObjectBase FirstPlayerUnit()
         {
@@ -2953,6 +2986,15 @@ private static bool IsRefused(JToken result)
                     + " ordering it is not, and returning its magazine in the receipt would leak it",
                     false);
 
+            return CommanderUnitCommand(u, op, req);
+        }
+
+        // Ancillary controls and preflight checks with no equivalent in the wire contract.
+        // The Commander dispatcher calls this method directly only for validation. Real
+        // mutations are single-use local extensions admitted by SurfaceCommandBroker.
+        private static JToken SkynetOperation(ObjectBase u, string op, JObject req)
+        {
+            int id = u.UniqueID;
             // Sonobuoys run their own geometry (one task per buoy, priority 1000), so the hand-off
             // happens here - after the gates above, never before them.
             if (op == "sonobuoy")
@@ -2963,7 +3005,6 @@ private static bool IsRefused(JToken result)
             }
             if (op == "engage") return Extensions.EngageCommand(u, req);
             if (op == "identify") return Extensions.IdentifyCommand(u, req);
-            if (op == "detach") return Extensions.DetachCommand(u);
             if (op == "masts") return Extensions.SubmarineMasts(u, req);
             if (op == "cut_wires") return Extensions.SubmarineCutWires(u, req);
             if (op == "cavitation") return Extensions.SubmarineCavitation(u, req);
@@ -2977,9 +3018,9 @@ private static bool IsRefused(JToken result)
             {
                 JObject wreq = req == null ? new JObject() : (JObject)req.DeepClone();
                 wreq["unit"] = id;
-                if (op == "attack_waypoint") return SeaPowerAgentBridge.Weapons.AttackWaypoint(wreq);
-                if (op == "countermeasures") return SeaPowerAgentBridge.Weapons.Countermeasures(wreq);
-                if (op == "radars") return SeaPowerAgentBridge.Weapons.Radars(wreq);
+                if (op == "attack_waypoint") return SeaPowerAi.Skynet.Weapons.AttackWaypoint(wreq);
+                if (op == "countermeasures") return SeaPowerAi.Skynet.Weapons.Countermeasures(wreq);
+                if (op == "radars") return SeaPowerAi.Skynet.Weapons.Radars(wreq);
                 if (op == "rudder") return UnitControl.Rudder(wreq);
                 if (op == "telegraph") return UnitControl.Telegraph(wreq);
                 return UnitControl.Heading(wreq);
@@ -3015,7 +3056,7 @@ private static bool IsRefused(JToken result)
                         "'knots' for aircraft must be >= 0, got " + knots, false);
                 bool detached = detach ? Extensions.DetachUnitIfInFormation(u) : false;
                 ConstantSpeed speedOrder = new ConstantSpeed(knots, u);
-                u.SetSpeedCommand(ref speedOrder);
+                u.SetSpeedCommand(in speedOrder);
                 o["action"] = "speed";
                 o["knots"] = knots;
                 o["detached"] = detached;
@@ -3076,7 +3117,7 @@ private static bool IsRefused(JToken result)
                 // your own hulls cross-fixed any undetected target by range alone. An undetected
                 // target now answers exactly like an absent one (I8), before any distance is
                 // computed. The old `if (target == null)` was dead code (FindUnit throws).
-                ObjectBase target = FindKnownUnit(targetId);
+                ObjectBase target = FindOrderTarget(targetId);
 
                 // The game silently ignores an engage order when the target is friendly,
                 // not detected, or out of range, so check those preconditions up front and
@@ -3085,7 +3126,7 @@ private static bool IsRefused(JToken result)
                 List<string> blocked = new List<string>();
 
                 double rangeNm = -1.0;
-                try { rangeNm = GetGeo(u).getDistanceInMiles(GetGeo(target), true); }
+                try { rangeNm = GetGeo(u).GetDistance(GetGeo(target), true) * Constants.UNITY_TO_MILES; }
                 catch (Exception) { }
 
                 string sideU = SideName(Member(u, "_taskforce"));
@@ -3247,9 +3288,10 @@ private static bool IsRefused(JToken result)
                 o["targetSide"] = sideT;
                 if (trackId > 0) o["targetTrackId"] = trackId;
 
-                // validate_only runs every precondition but hands nothing to the game.
-                // force only skips the refusals; it is NOT a dry-run flag.
-                bool validateOnly = ReqBool(req, "validate_only", false);
+                // Direct-target attacks only run this preflight. Commander owns
+                // every actual submission, including forced requests.
+                if (!ReqBool(req, "validate_only", false))
+                    throw new InvalidOperationException("Attack requires Commander admission.");
                 o["validated"] = blocked.Count == 0;
                 o["executed"] = false;
 
@@ -3264,84 +3306,10 @@ private static bool IsRefused(JToken result)
                     // must never be able to talk the bridge into shooting its own side.
                     if (hardBlocked) o["forceIgnored"] = "friendly targets stay refused even with force=true";
                 }
-                else if (validateOnly)
+                else
                 {
                     o["ok"] = true;
                     o["wouldFire"] = ammoId;
-                }
-                else
-                {
-                    // shots = -1 behaves as a single shot for missile-type weapons, so make
-                    // the default explicit instead of passing a magic negative through.
-                    int shots = ReqInt(req, "shots", 1);
-                    // Order.Type.Attack only sets display text; InsertEngageTask is the
-                    // real task-system entry point and returns the created EngageTask.
-                    int ammoBefore = AmmoCount(u, ammoId);
-                    // D1: InsertEngageTask returns the queued EngageTask and null when the game
-                    // declines. The return value used to be discarded, so "executed" meant only
-                    // "the method was called" and a silently dropped order looked exactly like a
-                    // queued one (B14: a torpedo order at a sunk target; round 5: four attack
-                    // calls that never fired and could not say why).
-                    object engageTask = u.InsertEngageTask(ammoId, target, target.transform.position,
-                        shots, 1, true, false, false);
-                    int ammoAfter = AmmoCount(u, ammoId);
-                    o["executed"] = engageTask != null;
-                    o["taskQueued"] = engageTask != null;
-                    if (engageTask == null)
-                    {
-                        o["ok"] = false;
-                        o["refused"] = true;
-                        o["refuseCode"] = "task_refused";
-                        o["reasons"] = JArray.FromObject(new string[] {
-                            "ObjectBase.InsertEngageTask returned null instead of a task, so nothing was"
-                            + " queued. The game returns null when the hull has no task graph (_userRoot),"
-                            + " when the target object is gone, or when this hull cannot take engage tasks."
-                            + " Request was ammo='" + ammoId + "', shots=" + shots + ", target=" + targetId + "."
-                        });
-                    }
-                    else
-                    {
-                        o["task"] = EngageProof(u, engageTask, ammoId, shots);
-                    }
-                    // 'executed' historically meant "we called InsertEngageTask". B14 showed
-                    // that is not the same as "the game fired": a SET-65 torpedo ordered at a
-                    // surface hull came back executed:true with the magazine untouched at 10.
-                    // submitted = handed to the game. confirmed = a round actually left.
-                    o["submitted"] = engageTask != null;
-                    o["ammo"] = ammoId;
-                    o["shots"] = shots;
-                    o["ammoBefore"] = ammoBefore;
-                    o["ammoAfter"] = ammoAfter;
-                    // The magazine does NOT move on the same frame. Measured in game: a 37 mm
-                    // engagement read 12000 -> 12000 right after the call, yet by t+3s it was
-                    // 11860. So an unchanged count here proves nothing; it only means "not
-                    // observed yet". Never report it as a failure.
-                    bool fired = ammoBefore >= 0 && ammoAfter >= 0 && ammoAfter < ammoBefore;
-                    o["confirmed"] = fired;
-                    o["confirmation"] = engageTask == null
-                        ? "not_submitted"
-                        : (ammoBefore < 0 || ammoAfter < 0
-                            ? "unavailable"
-                            : (fired ? "fired" : "unverified"));
-                    if (!fired)
-                    {
-                        o["confirmNote"] = engageTask == null
-                            ? "no task was queued (InsertEngageTask returned null), so no round can leave from this call"
-                            : ammoBefore < 0 || ammoAfter < 0
-                            ? "ammunition count unavailable for this weapon; cannot confirm the shot"
-                            : "the magazine still read " + ammoBefore + " immediately after submitting. This is NORMAL - rounds are deducted a few seconds later (a real 37 mm run went 12000 -> 11860 within 3 s). Re-read /units/" + u.UniqueID + "/ammo and " + u.UniqueID + " orderText after a few seconds. Only if BOTH stay unchanged is the order being dropped (that happens when the target is already sunk).";
-                    }
-                    if (force && blocked.Count > 0) o["forced"] = true;
-                    // Read back what the game actually queued. The internal order text carries
-                    // the REAL track number, which drifts from the one we saw. It lives on the
-                    // CurrentOrderText reactive property - there is no field called orderText,
-                    // which is why this used to come back empty.
-                    try
-                    {
-                        o["orderText"] = SafeStr(Rx(u, "CurrentOrderText"));
-                        o["orderFeedback"] = SafeStr(Rx(u, "OrderFeedbackText"));
-                    }
-                    catch (Exception) { }
                 }
             }
             else if (op == "fire")
@@ -3396,7 +3364,7 @@ private static bool IsRefused(JToken result)
 
                 GeoPosition fgeo = new GeoPosition((double)flat, (double)flon, 0.0);
                 double frange = -1.0;
-                try { frange = GetGeo(u).getDistanceInMiles(fgeo, true); }
+                try { frange = GetGeo(u).GetDistance(fgeo, true) * Constants.UNITY_TO_MILES; }
                 catch (Exception) { }
 
                 double fmin = 0.0;
@@ -3616,11 +3584,8 @@ private static bool IsRefused(JToken result)
                 bool validateOnly = ReqBool(req, "validate_only", false);
                 string requestedPoint = ReqStr(req, "recovery_point", null);
 
-                // Resolve physical home base first (preserves carrier/airfield RTB behavior).
-                object hbRaw = null;
-                try { InvokeN(u, "SearchForHomeBase", new Type[0], new object[0]); }
-                catch (Exception) { }
-                hbRaw = Member(u, "_homeBase");
+                // Inspect assigned bases only. A preview must never select a new base.
+                object hbRaw = Member(u, "_homeBase");
                 if (hbRaw == null)
                 {
                     try { hbRaw = InvokeN(u, "getHomeBase", new Type[0], new object[0]); }
@@ -3634,21 +3599,13 @@ private static bool IsRefused(JToken result)
                             "unit already has a physical home base (" + SafeStr(Rx(homeBase, "UniqueID"))
                             + "); omit recovery_point to RTB to its home base", false);
 
-                    if (validateOnly)
-                    {
-                        o["action"] = "rtb";
-                        o["validated"] = true;
-                        o["executed"] = false;
-                        o["recoveryMode"] = "physical";
-                        o["homeBase"] = SafeNum(Rx(homeBase, "UniqueID"));
-                    }
-                    else
-                    {
-                        u.setOrder(Order.Type.ReturnToBase, homeBase, true);
-                        o["action"] = "rtb";
-                        o["recoveryMode"] = "physical";
-                        o["homeBase"] = SafeNum(Rx(homeBase, "UniqueID"));
-                    }
+                    // Physical recovery is always submitted as a Commander order.
+                    if (!validateOnly) throw new InvalidOperationException("Recovery requires Commander admission.");
+                    o["action"] = "rtb";
+                    o["validated"] = true;
+                    o["executed"] = false;
+                    o["recoveryMode"] = "physical";
+                    o["homeBase"] = SafeNum(Rx(homeBase, "UniqueID"));
                 }
                 else
                 {
@@ -3802,13 +3759,6 @@ private static bool IsRefused(JToken result)
                 o["applied"]["air_formation_check"] = cfAirFormation;
                 o["applied"]["clear_attack_tasks"] = cfClearAttack;
             }
-            else if (op == "emcon")
-            {
-                bool on = ReqBool(req, "on", true);
-                u.setEMCON(on, true);
-                o["action"] = "emcon";
-                o["on"] = on;
-            }
             else if (op == "radar")
             {
                 bool on = ReqBool(req, "on", true);
@@ -3821,19 +3771,11 @@ private static bool IsRefused(JToken result)
                 {
                     u.DisableAllRadars();
                 }
-                SeaPowerAgentBridge.Weapons.SyncRadarFlags(u, on);
+                SeaPowerAi.Skynet.Weapons.SyncRadarFlags(u, on);
                 o["action"] = "radar";
                 o["on"] = on;
-                o["radarsOn"] = SeaPowerAgentBridge.Weapons.RadarsOn(u);
+                o["radarsOn"] = SeaPowerAi.Skynet.Weapons.RadarsOn(u);
                 o["emcon"] = SafeStr(Rx(u, "Emcon"));
-            }
-            else if (op == "sonar")
-            {
-                bool on = ReqBool(req, "on", true);
-                if (on) u.EnableActiveSonars(false, true, true);
-                else u.DisableActiveSonars(false, true, true);
-                o["action"] = "sonar";
-                o["on"] = on;
             }
             else if (op == "launch")
             {
@@ -4545,7 +4487,7 @@ private static bool IsRefused(JToken result)
             res["count"] = arr.Count;
             res["taskforces"] = arr;
             res["scope"] = "the player's own taskforces";
-            if (MiniHttp.DiagnosticsEnabled)
+            if (MiniHttp.DiagnosticsEnabled && IntelRevealEnabled())
             {
                 JArray every = new JArray();
                 try
@@ -5485,10 +5427,9 @@ private static bool IsRefused(JToken result)
                 throw new ApiException(400, "bad_value",
                     "view " + view + " is not one we support; use contact (player observation) or omit", false);
             bool contactView = view == "contact";
-            // V2 DECISION (2026-11-05, owner): same as ?all=1 above - no intel isolation.
-            if (false && allTables && !MiniHttp.DiagnosticsEnabled)
-                throw new ApiException(403, "scope_denied",
-                    "/tracks?scope=all aggregates every side's plotting table, so it exposes contacts the player's own plot never showed. It is diagnostics-only (create diagnostics.on in the mod folder). Omit scope to read the player picture.", false);
+            if (allTables && !IntelRevealEnabled())
+                throw new ApiException(403, "scope_denied", "Only a full-information lab can aggregate opposing plots.", false);
+            if (!IntelRevealEnabled()) CommanderMcp.Current();
 
             List<object> items = new List<object>();
             HashSet<int> seen = new HashSet<int>();
@@ -5671,10 +5612,12 @@ private static bool IsRefused(JToken result)
             int id = 0;
             try { id = v.Id; } catch (Exception) { }
             if (id <= 0) return;
+            if (!IntelRevealEnabled() && !CommanderMcp.Current().Reports(v)) return;
             if (!seen.Add(id)) return;
 
             JObject t = new JObject();
             t["trackId"] = id;
+            t["commanderTrackId"] = "track-" + id;
 
             object tf = Member(v, "ReportingSide");
             bool identified = Truthy(Member(v, "Identified"));
@@ -5850,7 +5793,7 @@ private static bool IsRefused(JToken result)
             o["noesisViewType"] = nvType == null ? null : nvType.FullName;
             if (nvType == null) return o;
 
-            UnityEngine.Object[] objs = UnityEngine.Object.FindObjectsOfType(nvType);
+            UnityEngine.Object[] objs = UnityEngine.Object.FindObjectsByType(nvType, UnityEngine.FindObjectsSortMode.InstanceID);
             o["count"] = objs.Length;
             for (int i = 0; i < objs.Length && i < 8; i++)
             {
@@ -6093,7 +6036,7 @@ private static bool IsRefused(JToken result)
         }
 
         // ====================================================== T04 / TR2-S sample
-        // Ticked from BridgeBehaviour.Update on the main thread. The old /probe/session
+        // Ticked from McpHost.Update on the main thread. The old /probe/session
         // only sampled while it was being polled, so a savegame reload landing between two
         // polls was invisible - and V4 (same save reloaded) is the vector the whole T04
         // question hangs on. Reading _objects directly is cheap (AllObjects returns the
@@ -6130,12 +6073,12 @@ private static bool IsRefused(JToken result)
                 r["orderText"] = SafeStr(Rx(u, "CurrentOrderText"));
                 if (!SafeFlag(u, "destroyed"))
                 {
-                    if (includeSensors) r["sensors"] = SeaPowerAgentBridge.Weapons.SensorSnapshot(u);
+                    if (includeSensors) r["sensors"] = SeaPowerAi.Skynet.Weapons.SensorSnapshot(u);
                     if (includeOrders)
                     {
                         r["orderType"] = SafeStr(Member(Rx(u, "CurrentOrder"), "OrderType") ?? Member(Member(u, "CurrentOrder"), "OrderType"));
                         r["waypoints"] = Waypoints(u)["waypoints"];
-                        r["engageTasks"] = SeaPowerAgentBridge.Weapons.EngageTasksSnapshot(u);
+                        r["engageTasks"] = SeaPowerAi.Skynet.Weapons.EngageTasksSnapshot(u);
                         if (DeckObject(u) != null) r["flightDeckTasks"] = DeckTasks(u)["tasks"];
                     }
                 }
@@ -6209,7 +6152,7 @@ private static bool IsRefused(JToken result)
             string err = null;
             try
             {
-                List<SeaPower.ObjectBase> all = AllObjects();
+                List<SeaPower.ObjectBase> all = WorldObjects();
                 for (int i = 0; i < all.Count; i++)
                 {
                     SeaPower.ObjectBase u = all[i];
@@ -6226,6 +6169,24 @@ private static bool IsRefused(JToken result)
                 + (err == null ? "" : " (count failed: " + err + ")")
                 + "; ids from the previous world are not reusable, GET /session/fleet re-reads them");
         }
+        // An isolated game has no HTTP host or Update() to refresh the probe.
+        // LabBridge calls this on Unity's main thread before each mailbox batch.
+        internal static void LabTick()
+        {
+            Guid labId;
+            if (!Core.IsMain || !UnityEngine.Application.isBatchMode || UnityEngine.Application.productName != "SeaPwrLab" ||
+                System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_BRIDGE") != "1" ||
+                System.Environment.GetEnvironmentVariable("SKYNET_ARENA") == "1" ||
+                !Guid.TryParseExact(System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_RUN_ID"), "N", out labId))
+                throw new InvalidOperationException("Expected a private Commander mailbox session.");
+            RefereeMode = System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_REVEAL") == "1";
+            Core.UnityVersion = UnityEngine.Application.unityVersion;
+            Core.SceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+            Core.InGame = global::SeaPower.GameMain.Instance != null;
+            SessionTick();
+            CommanderMcp.Tick();
+        }
+
         public static void SessionTick()
         {
             if (!Core.IsMain) return;                 // reading Unity state off-thread is fatal
@@ -6257,7 +6218,7 @@ private static bool IsRefused(JToken result)
         /// then skipped instead of being retried every frame.
         /// </summary>
         // Gates both the console paint loop and its keyboard polling.
-        private const bool UiHidden = false;
+        private static readonly bool UiHidden = false;
 
         public static void InspectorKeyTick()
         {
@@ -6357,7 +6318,10 @@ private static bool IsRefused(JToken result)
 
             try
             {
-                List<ObjectBase> all = AllObjects();
+                // Session detection must work before the tactical scene is ready.
+                // It cannot itself instantiate or invalidate a Commander session.
+                List<ObjectBase> all = WorldObjects();
+                if (!IntelRevealEnabled()) all = all.FindAll(u => u != null && SafeFlag(u, "mine"));
                 s.ObjectCount = all.Count;
                 int maxUid = int.MinValue;
                 int minUid = int.MaxValue;
@@ -6597,7 +6561,7 @@ private static bool IsRefused(JToken result)
             Type nvType = FindType("NoesisView");
             if (nvType == null) { o["error"] = "NoesisView type not found"; return o; }
             UnityEngine.Object[] views;
-            try { views = UnityEngine.Object.FindObjectsOfType(nvType); }
+            try { views = UnityEngine.Object.FindObjectsByType(nvType, UnityEngine.FindObjectsSortMode.InstanceID); }
             catch (Exception ex) { o["error"] = "FindObjectsOfType failed: " + ex.Message; return o; }
 
             JArray hosts = new JArray();
@@ -6691,7 +6655,7 @@ private static bool IsRefused(JToken result)
             }
 
             UnityEngine.Object[] all;
-            try { all = UnityEngine.Object.FindObjectsOfType(sceneType); }
+            try { all = UnityEngine.Object.FindObjectsByType(sceneType, UnityEngine.FindObjectsSortMode.InstanceID); }
             catch (Exception ex)
             {
                 o["error"] = "FindObjectsOfType failed: " + ex.GetType().Name;

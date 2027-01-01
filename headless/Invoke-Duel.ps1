@@ -5,6 +5,7 @@ param(
     [string]$RunId,
     [switch]$VerifyOnly,
     [switch]$SwapSides,
+    [switch]$Paired,
     [switch]$NoBrowser,
     [string]$LabDirectory = (Join-Path $env:LOCALAPPDATA 'SeaPowerSkynet\arena-lab'),
     [string]$GameDirectory,
@@ -21,6 +22,9 @@ if ($RunId -and $Mode -notin @('Replay','Report','Watch')) { throw 'Use -RunId w
 if ($NoBrowser -and $Mode -ne 'Watch') { throw 'Use -NoBrowser with -Mode Watch.' }
 if ($VerifyOnly -and $Mode -ne 'Replay') { throw 'Use -VerifyOnly with -Mode Replay.' }
 if ($SwapSides -and $Mode -notin @('Helium', 'Live', 'Team')) { throw 'Use -SwapSides with a model matchup.' }
+if ($Paired -and ($SwapSides -or $Mode -notin @('Helium', 'Live', 'Team'))) {
+    throw 'Use -Paired with a model matchup. It already plays each side once.'
+}
 if ($Mode -eq 'Scores') {
     & $interpreter -B -X utf8 (Join-Path $PSScriptRoot 'duel_scores.py') $LabDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Unable to summarize the matches.' }
@@ -50,10 +54,13 @@ $original = Resolve-SeaPowerGame -GameDirectory $GameDirectory
 $lockDir = [IO.Directory]::CreateDirectory((Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'SeaPowerHeadless'))
 try { $lease = [IO.File]::Open((Join-Path $lockDir.FullName 'runner.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
 catch [IO.IOException] { throw 'A headless run already holds the lab profile lock for this Windows user.' }
+$installation = $null
 try {
+    $installation = [IO.File]::Open((Join-Path $LabDirectory 'initialize.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     & $interpreter -B -X utf8 (Join-Path $root 'launcher\arena_component.py') $LabDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare Commander in the private lab.' }
 } finally {
+    if ($installation) { $installation.Dispose() }
     $lease.Dispose()
 }
 if ($Mode -eq 'Replay') {
@@ -65,12 +72,21 @@ if ($Mode -eq 'Replay') {
     return
 }
 $duel = Join-Path $PSScriptRoot 'duel.py'
-$duelArgs = @('--mode', $Mode.ToLowerInvariant(), '--seconds', $Seconds, '--interval', $ReviewSeconds, '--seed', $Seed)
-if ($SwapSides) { $duelArgs += '--swap-sides' }
-$referee = {
-    param($session)
-    Write-Output "Duel directory $($session.run_dir)"
-    & $interpreter -B -X utf8 -u $duel $session.mailbox $session.run_id @duelArgs
-    if (!$?) { throw "Duel stopped. See $($session.run_dir)" }
-}.GetNewClosure()
-& (Join-Path $PSScriptRoot 'Start-HeadlessLab.ps1') -LabDirectory $LabDirectory -Mission $Mission -Arena -OnReady $referee
+$assignments = if ($Paired) { @($false, $true) } else { [bool]$SwapSides }
+foreach ($swapped in $assignments) {
+    $duelArgs = @('--mode', $Mode.ToLowerInvariant(), '--seconds', $Seconds, '--interval', $ReviewSeconds, '--seed', $Seed)
+    if ($swapped) { $duelArgs += '--swap-sides' }
+    $referee = {
+        param($session)
+        Write-Output "Duel directory $($session.run_dir)"
+        & $interpreter -B -X utf8 -u $duel $session.mailbox $session.run_id @duelArgs
+        if ($LASTEXITCODE -ne 0) { throw "Duel stopped. See $($session.run_dir)" }
+    }.GetNewClosure()
+    # The lab waits for the previous game process to exit before returning.
+    # Use a fresh referee and model sessions so no knowledge passes between games.
+    & (Join-Path $PSScriptRoot 'Start-HeadlessLab.ps1') -LabDirectory $LabDirectory -Mission $Mission -Arena -OnReady $referee
+}
+if ($Paired) {
+    & $interpreter -B -X utf8 (Join-Path $PSScriptRoot 'duel_scores.py') $LabDirectory
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to summarize the matches.' }
+}

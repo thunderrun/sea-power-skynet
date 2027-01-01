@@ -292,12 +292,14 @@ class BridgeOffmapRtbAndZonesSourceTests(unittest.TestCase):
         )
         self.assertIn('ReqBool(req, "validate_only", false)', rtb_fn)
         self.assertIn('ReqStr(req, "recovery_point", null)', rtb_fn)
-        self.assertIn("SearchForHomeBase", rtb_fn)
+        self.assertNotIn("SearchForHomeBase", rtb_fn)
 
         # Physical home base branch preserved & refuses recovery_point override.
         self.assertIn('"physical_home_base_assigned"', rtb_fn)
         self.assertIn('"physical"', rtb_fn)
-        self.assertIn("u.setOrder(Order.Type.ReturnToBase, homeBase, true);", rtb_fn)
+        self.assertNotIn("u.setOrder(Order.Type.ReturnToBase, homeBase", rtb_fn)
+        commander = (ROOT.parent / "arena/adapter/SeaPowerAi.PlayerBridge/CommanderOperations.cs").read_text(encoding="utf-8")
+        self.assertIn('return Send(Setting("return-to-base","start"))', commander)
 
         # Off-map virtual recovery branch: air-only, VirtualRecovery check, validateOnly before mutation,
         # native ReturnToBase(null) invocation, and vr.Returning verification.

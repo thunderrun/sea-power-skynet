@@ -25,8 +25,8 @@ def check_commander(package):
         names = set(add_on.namelist())
         if add_on.testzip() or {name for name in names if name.lower().endswith(".dll")} != dlls:
             raise ValueError("Unexpected libraries in Commander")
-        required = {"app/companion/host/server.js", "app/dist/companion/index.html", "LICENSE", "NOTICE.txt",
-                    "app/HOST-LICENSES.txt", "app/dist/companion/THIRD-PARTY-NOTICES.md"}
+        required = {"SkynetCommander.build", "app/companion/host/server.js", "app/dist/companion/index.html", "LICENSE", "NOTICE.txt",
+                    "Skynet-MCP-LICENSE.txt", "app/HOST-LICENSES.txt", "app/dist/companion/THIRD-PARTY-NOTICES.md"}
         if not required <= names or any(name.lower().endswith((".exe", ".token", ".pdb", ".log", ".sav", ".jsonl"))
                                        for name in names):
             raise ValueError("Unexpected Commander contents")
@@ -78,9 +78,7 @@ def main():
                 continue
             if entry.lower().endswith((".pdb", ".exe", ".token", ".log", ".sav", ".pyc", ".jsonl")):
                 raise ValueError(f"Unexpected release file {entry}")
-            if entry.lower().endswith(".dll") and entry not in (
-                PREFIX + "payload/SeaPowerAgentBridge.dll", PREFIX + "payload/SeaPower.Headless.dll"
-            ):
+            if entry.lower().endswith(".dll") and entry != PREFIX + "payload/SeaPower.Headless.dll":
                 raise ValueError(f"Unexpected library {entry}")
         for line in package.read(PREFIX + "payload/SHA256SUMS").decode("ascii").splitlines():
             expected, payload = line.split("  ")

@@ -1,6 +1,6 @@
-# Sea Power Agent Bridge
+# Skynet MCP services
 
-> **Skynet** · [Windows installer](../README.md) · [简体中文安装指南](../README.zh-CN.md). The standalone release links below refer to the original bridge project.
+> **Skynet 2** · [Windows installer](../README.md) · [简体中文安装指南](../README.zh-CN.md) · [Commander integration](../arena/SKYNET_MCP.md). The C# services in `src/` compile directly into Commander. The historical documentation below describes the original Agent Bridge project. Use the root installer for Skynet.
 
 **作者实测，在 Sea Power 中，Codex + GPT‑6.1 Sol 的反应速度和整体表现远优于 DSH + DeepSeek V4.1 flsh 1017。**
 

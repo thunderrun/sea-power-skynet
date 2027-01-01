@@ -30,7 +30,15 @@ Sign into Codex and Antigravity CLI on the computer running the game. Run `codex
 - **Team** uses two independent Antigravity CLI conversations with those same model IDs. Skynet passes each Neon draft to Helium and uses the resulting order batch. This mode is useful when the provider's built-in Orchestrator is unavailable.
 - **Helium** uses only `gemini-helium-high` for Argentina. A Helium trial is labeled separately from an Orchestrator match.
 
-To give both models a turn with each fleet, repeat the same command with `-SwapSides`. This places Antigravity on the British side and Astra on the Argentine side. The mission, objectives and fog of war stay with each fleet. Each command starts exactly one game.
+To play one game with the roles reversed, add `-SwapSides`. Antigravity controls Britain and Astra controls Argentina. The mission, objectives and fog of war stay with each fleet.
+
+For a two-game benchmark use `-Paired` with Helium, Team or Live. The first game uses the table above. The second starts a fresh game and model sessions with sides reversed. Both games use the same scenario, seed, time limit and review interval. This option can consume two games’ worth of model usage. An error stops the pair. The launcher prints the scoreboard after both games.
+
+```powershell
+.\Run-Duel.bat -Mode Helium -Paired -Seconds 120
+```
+
+A two-minute exercise checks the two seat assignments and will normally produce two time limits. For a full match, choose a horizon long enough for the mission’s delayed victory conditions.
 
 If Antigravity requires a proxy, set `$env:SKYNET_AGY_PROXY` to your local proxy URL in the calling PowerShell session. The override applies only to the Antigravity CLI child processes. No proxy is configured by default. Do not put credentials in the repository.
 
@@ -39,7 +47,7 @@ If Antigravity requires a proxy, set `$env:SKYNET_AGY_PROXY` to your local proxy
 The default is `original/missions/Campaign Scenarios/South Atlantic 1982/Carriers At War - Britain (1982).ini`, seed 1982. Britain must sink the Argentine carrier and keep HMS Invincible afloat through the subsequent 30 minutes. Argentina receives an opening objective based on the Argentine scenario's public briefing and its own observations. The referee never reads future triggers to supply a player. The scenario determines the forces and their starting positions.
 
 1. Both Commander links must attach at time zero. The two clients independently prepare opening orders during the briefing pause. The game starts when both have answered. The first orders are sent after the clock starts.
-2. Each client sees only its own detached Commander report, known contacts and previous receipts. The original full-information lab bridge, live web controls and built-in opposing brief writer are disabled in a duel. The referee has access to both sides' files. Treat it as trusted local software.
+2. Each client sees only its own detached Commander report, known contacts and previous receipts. Both MCP transports, live web controls and the built-in opposing brief writer are disabled in a duel. The referee has access to both sides' files. Treat it as trusted local software.
 3. Both sides run at **1×**. The native controller acknowledges ordinary notices and checks the clock in short steps. No side receives a time control. After the opening, game time continues while models think. The normal review period is 90 simulated seconds. A new track or unit can bring a review forward, with the same minimum interval on both sides. Each side has at most one pending decision.
 4. A batch can contain up to 12 game orders. The host checks the side, session, live link, actor, action schema and clock. Orders older than 120 game seconds expire. The referee never retries a batch with an unknown outcome. The transport supports route and formation orders, sensors, doctrine, aircraft, submarine controls, identification, targeting, countermeasures and wire guidance. The normal interactive Theater has additional read and analysis tools.
 5. Sea Power's native Victory or Defeat determines the winner from the player perspective. A time limit, driver failure or missing record cannot award victory. Counts of accepted orders do not prove their effects. A unit disappearing from a plot alone does not count as a loss.
@@ -67,7 +75,7 @@ The local `watch.html` shows both fleets' contact counts, decisions, order recei
 
 **Report** and **Replay** use the latest completed match. Add `-RunId` and the run ID printed by the launcher to select an earlier match. **Replay** opens the bundled Commander viewer with a temporary copy of both plots. Choose a match and switch sides or seek by timestamp. Press Enter in the console to close the viewer. **VerifyOnly** checks the actual local HTTP responses for a paired recording and both roles without opening a browser. The replay command checks the plugin installation, so wait for the current game to finish before running it.
 
-**Scores** reads existing model matches in the lab and writes `scores.json` without contacting a model. It reports native wins separately for Helium, Live and Team. It keeps time limits, interruptions, unfinished games and unverifiable records separate. A counted win requires the game's Victory or Defeat, a verified 1× clock, both model confirmations, one Astra instance, evidence of Helium participation and no outstanding receipt. A matched block requires equal numbers of decided games with the roles reversed and matching mission, seed, build, runner, mode, duration limit and review period. Earlier records without those checksums cannot form matched blocks. The raw win counts include unpaired games and do not establish a model ranking.
+**Scores** reads existing model matches in the lab and writes `scores.json` without contacting a model. It reports native wins separately for Helium, Live and Team. It keeps time limits, interruptions, unfinished games and unverifiable records separate. A counted win requires the game's Victory or Defeat, a verified 1× clock, both model confirmations, one Astra instance, evidence of Helium participation and no outstanding receipt. The report also links each submitted command ID to its own side’s Commander log. A missing, duplicated or crossed ID excludes a result from the count. Host refusals before submission are reported separately. A matched block requires equal numbers of decided games with the roles reversed and matching mission, seed, build, runner, mode, duration limit and review period. Earlier records without those checksums cannot form matched blocks. The raw win counts include unpaired games and do not establish a model ranking.
 
 Each run lives in `runs\<run-id>` under the lab.
 

@@ -43,7 +43,7 @@ using System.Reflection;
 using Newtonsoft.Json.Linq;
 using SeaPower;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class Weapons
     {

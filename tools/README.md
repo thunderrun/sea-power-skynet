@@ -14,18 +14,18 @@ The suites cover the bridge, commander, headless runner, Steam discovery, payloa
 
 ## Rebuild the plugins
 
-Install .NET SDK 8 or later, the .NET Framework C# compiler, BepInEx 5 and Keel or AnchorChain. Use your Steam game directory. Set `ANCHORCHAIN_DLL` if the API library is elsewhere.
+Install .NET SDK 10, Node.js 24.22.3 x64 with npm and BepInEx 5 x64 in a supported Steam game. Run the following from the repository root.
 
 ```powershell
 .\tools\Build-Payload.ps1 -GameDirectory 'D:\SteamLibrary\steamapps\common\Sea Power'
 .\tools\Test.ps1
 ```
 
-Each bridge build gets a fresh UTC stamp. The build script publishes only the two DLLs, the bridge stamp and `payload/SHA256SUMS`. Review the changes before committing. The legacy `bridge/package_release.py` provides the file mapping shared by the installer. Its standalone ZIP command expects the legacy checkout layout.
+The build writes the Commander archive and checksum to `addons/` and the lab controller and checksum to `payload/`. The Commander build stamp derives from the C# sources. `bridge/package_release.py` maps the MCP client files for the installer.
 
 ## Build and test Skynet Commander
 
-The optional Commander component has separate sources in [arena](../arena/README.md). The checked-in archive lets players skip this build. To rebuild on Windows use Node.js 24.22.3 x64 with npm, the .NET SDK and a supported game copy with BepInEx 5 installed. The plugin targets .NET Framework 4.7.2. The offline native test project requires .NET SDK 10.
+The [Commander sources](../arena/README.md) include the native plugin, companion, web app and offline checks. The checked-in archive lets players skip this build. The plugin targets .NET Framework 4.7.2. The native test project requires .NET SDK 10.
 
 ```powershell
 $game = 'D:\SteamLibrary\steamapps\common\Sea Power'
@@ -41,6 +41,8 @@ try {
 ```
 
 The builder runs `npm ci`, TypeScript checks, the web build, the native build and the companion host bundler. Use `--reuse-dependencies` only after installing the exact lockfile. Build from a commit so the UI can show its source revision. Review `addons/SkynetCommander.zip` and `addons/SkynetCommander.sha256` together. The archive includes the four Commander libraries, the host, the web app, game API descriptions and license notices. The installer downloads and verifies Node separately.
+
+For the [scoped scenario test](../arena/SKYNET_MCP.md), run `pwsh -File .\headless\Invoke-CommanderSmoke.ps1 -LabDirectory 'D:\QA\Lab'` with an initialized private lab. This exercises the same native plugin that serves MCP during ordinary play.
 
 For the packaged host smoke tests, set `COMPANION_SMOKE_ENTRY` to the staged plugin's `app\companion\host\server.js` and `COMPANION_SMOKE_NODE` to its `runtime\node.exe` before running `npm test`. The metadata check reads local game assemblies. To verify orders in the actual game without calling model providers, run `.\Run-Duel.bat` as described in the [duel guide](../headless/DUELS.md).
 
@@ -60,7 +62,7 @@ Before publishing, extract the release outside this checkout. Point it at a disp
 .\Setup-Headless.bat -InstallRoot 'D:\QA\Skynet' -LabDirectory 'D:\QA\Lab'
 ```
 
-To also test the optional component, repeat the install command with `-Commander`. Check the managed file count, upgrade once without the flag and verify the component is still present. Uninstall from the disposable copy and verify that unrelated files remain.
+Check the managed Commander file count and upgrade once. Verify that `Check.bat` identifies the live broker in the disposable game. Uninstall and verify that unrelated files remain.
 
 The offline MCP check and the live game check have separate results. Only a matching `/ping` on the desktop game proves the HTTP path. The lab uses a private mailbox and a separate game profile. Follow the [tutorial check](../README.md#optional-windowless-lab) with the corresponding paths.
 

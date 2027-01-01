@@ -12,7 +12,7 @@ from duel_report import replace_text
 from runner import read_json
 
 OPPOSITION = {"live": ORCHESTRATOR, "team": NEON, "helium": HELIUM}
-BUILD_KEYS = ("scripts_sha256", "component_sha256", "mission_sha256", "runner_sha256", "node_sha256")
+BUILD_KEYS = ("scripts_sha256", "controller_sha256", "component_sha256", "mission_sha256", "runner_sha256", "node_sha256")
 FINISHED = ("time_limit", "mission_result")
 
 
@@ -56,10 +56,11 @@ def assess(folder, match):
                      for side, s in match["seats"].items()}}
     row["clock_verified"] = report.get("clock_verified") is True and match.get("speed") == 1
     row["models_verified"] = checked_models(match)
+    row["broker_verified"] = report.get("broker_verified") is True
     if state == "time_limit":
         row["state"] = "time_limit"
         return row
-    if not row["clock_verified"] or not row["models_verified"]:
+    if not row["clock_verified"] or not row["models_verified"] or not row["broker_verified"]:
         return row
     winner = {"Victory": "player", "Defeat": "opponent"}.get(match["native"].get("mission_status"))
     if winner and match.get("winner") == winner:

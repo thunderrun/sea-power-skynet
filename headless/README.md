@@ -11,7 +11,7 @@ Use the [Windows release](../README.md#optional-windowless-lab) or [简体中文
 ## Standalone build requirements
 
 - A local Windows Steam installation of *Sea Power: Naval Combat in the Missile Age*, Steam running under the account that owns the game, and a GPU that supports Direct3D 11. Windowless runs still use the GPU. In the original lab, Unity's `-nographics` mode failed during menu initialization.
-- PowerShell 7.4 or newer, Python 3 on your PATH, a .NET SDK with the .NET Standard 2.1 targeting pack, and the BepInEx 5.4.23.6 Windows x64 archive. Initialization builds the controller against your local game assemblies. The Python client uses the standard library. [BepInEx release](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.6)
+- PowerShell 7.4 or newer, Python 3.11+ on PATH, a .NET SDK and the BepInEx 5.4.23.6 Windows x64 archive. The controller and Commander use .NET Framework 4.7.2 reference assemblies from NuGet. Initialization builds the controller against your local game assemblies. The Python client uses the standard library. [BepInEx release](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.6)
 - Room for a second physical copy of the game. The installation used for development occupied about 19 GiB. Put the lab outside the Steam installation and outside this checkout.
 
 ## Quick start
@@ -62,7 +62,7 @@ The first reported victory or defeat stops a standalone observation. The receipt
 
 The campaign client uses **full information**, including units normally hidden from the player. It requires explicit `-RevealAll` for each launch. Ordinary smoke runs work without the bridge.
 
-1. Use a compatible [Sea Power Agent Bridge](https://github.com/thunderrun/sea-power-skynet/tree/main/bridge) build with campaign support. The lab needs `game\Sea Power_Data\StreamingAssets\dsh-spmcp\SeaPowerAgentBridge.dll`. The campaign launcher checks for the local DLL and performs no installation. This revision exposes `radioForcesNormalTime` and the native `isInFlight` flag for each registered aircraft.
+1. Run `Initialize-HeadlessLab.ps1` to stage or upgrade the verified Commander plugin in `game\BepInEx\plugins\SkynetCommander`. Campaign requests use its in-process MCP services. `-CommanderBridge` keeps player visibility, and `-RevealAllBridge` is for the campaign referee only. Both modes are mutually exclusive with the private duel transport.
 2. Choose a South Atlantic UK campaign `.sav` or a matching `*_campaign.ini` sidecar. A standalone mission save cannot supply the campaign history. The client copies the checkpoint into the private profile for each attempt.
 3. Pick a new or empty output directory. Keep the original starting file for resume checks.
 

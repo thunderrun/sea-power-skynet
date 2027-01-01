@@ -236,7 +236,7 @@ def call(method, path, body=None):
                 "sent": False,
                 "resend": "allowed",
                 "error": "bridge unreachable: %s" % (e,),
-                "hint": "Start Sea Power and make sure the 'dsh-spmcp-v2' mod is enabled in the AnchorChain mod menu.",
+                "hint": "Start Sea Power with Skynet Commander installed. Check the BepInEx log and run Check.bat.",
             }
         return _uncertain_payload(path, "the connection failed mid-request: %s" % (e,), method)
     except (ConnectionError, http.client.HTTPException) as e:
@@ -290,6 +290,19 @@ def t_ping(args):
     return call("GET", "/ping")
 
 
+def t_commander_snapshot(args):
+    suffix = "" if args.get("unit_id") is None else "?unit=%d" % int(args["unit_id"])
+    return call("GET", "/commander" + suffix)
+
+
+def t_commander_order(args):
+    return call("POST", "/commander/order", {"context": args["context"], "order": args["order"]})
+
+
+def t_commander_feedback(args):
+    return call("GET", "/commander/feedback")
+
+
 def t_units(args):
     q = []
     for key in ("side", "kind"):
@@ -297,6 +310,8 @@ def t_units(args):
             q.append("%s=%s" % (key, args[key]))
     if args.get("include_non_units"):
         q.append("all=1")
+    if args.get("include_destroyed"):
+        q.append("destroyed=1")
     path = "/units"
     if q:
         path += "?" + "&".join(q)
@@ -1790,9 +1805,31 @@ TOOLS = [
     },
     {
         "name": "sp_ping",
-        "description": "Check that the in-game bridge is alive and report mod version / Unity version / current scene.",
+        "description": "Check the active Skynet engine, C# broker, loaded assembly, build freshness and scene.",
         "inputSchema": {"type": "object", "properties": {}},
         "handler": t_ping,
+    },
+    {
+        "name": "sp_commander_snapshot",
+        "description": "Read Commander's controlled-side observation, context and actor-to-unit mapping. Includes player contacts, current capabilities, settings, task IDs, weapons and deck choices. Filter own_units by integer unit_id to reduce output. Pass context unchanged to sp_commander_order.",
+        "inputSchema": {"type": "object", "properties": {"unit_id": {"type": "integer"}}, "additionalProperties": False},
+        "handler": t_commander_snapshot,
+    },
+    {
+        "name": "sp_commander_order",
+        "description": "Submit one Commander order using context from sp_commander_snapshot. Supply actor_id and numeric kind. Use 1 with navigation_policy 1 and route_legs, 2 with speed_knots, 3 with target_task_id, 5 with track_id and rounds, 6 with track_id, or 7 with setting_id and setting_value. Formation leaders need movement_scope 1 for speed. Read sp_commander_feedback and a new snapshot to verify effects. Never retry an uncertain write blindly.",
+        "inputSchema": {"type": "object", "required": ["context", "order"], "additionalProperties": False,
+                        "properties": {"context": {"type": "string"}, "order": {
+                            "type": "object", "required": ["actor_id", "kind"],
+                            "properties": {"actor_id": {"type": "string"}, "kind": {"type": "integer", "minimum": 1, "maximum": 7}},
+                            "additionalProperties": True}}},
+        "handler": t_commander_order,
+    },
+    {
+        "name": "sp_commander_feedback",
+        "description": "Read the last 128 Commander feedback events from this MCP session, including command IDs, stages, task IDs and rejection reasons.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "handler": t_commander_feedback,
     },
     {
         "name": "sp_session",
@@ -1802,7 +1839,7 @@ TOOLS = [
     },
     {
         "name": "sp_session_fleet",
-        "description": "Own fleet of the scenario that is loaded right now: world generation, session id, counts by domain (air/surface/sub/land) and one row per own unit with its current id, name, class and order text. Call this as the first thing after a scenario load, or whenever a cached unit id starts answering 404: UniqueID comes from an instance counter, so ids from a previous world are not reusable and a stale id is indistinguishable from an id that never existed. Enemy units are deliberately absent - use sp_units or the tracks view for what the player has actually detected.",
+        "description": "Own fleet of the scenario that is loaded right now: world generation, session id, counts by domain (air/surface/sub/land) and one row per own unit with its current id, name, class and order text. Call this as the first thing after a scenario load, or whenever a cached unit id starts answering 404: UniqueID comes from an instance counter, so ids from a previous world are not reusable and a stale id is indistinguishable from an id that never existed. Read sp_tracks for detected contacts.",
         "inputSchema": {"type": "object", "properties": {}},
         "handler": t_session_fleet,
     },
@@ -1814,15 +1851,16 @@ TOOLS = [
     },
     {
         "name": "sp_units",
-        "description": "List live units with id, name, class, nation, side, position (lat/lon), heading, speed, altitude, and health/fuel summary (integrityPercent, damagePercent, floodingPercent, fireCount, isSinking, immobile, fuelPercent when detail visibility is allowed; under v2 full-telemetry IntelPolicy this is populated for visible units). Filter by side (mine|enemy) and kind (air|surface|sub|land).",
+        "description": "List Commander's player roster with unit id, actorId, name, class, nation, position, heading, speed, altitude and damage/fuel summaries. Use sp_tracks for contacts. The enemy filter is available in full-information lab runs.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "side": {"type": "string", "enum": ["mine", "enemy"], "description": "Filter by allegiance."},
                 "kind": {"type": "string", "enum": ["air", "surface", "sub", "land"], "description": "Filter by domain. land covers shore installations and mobile ground units; an unknown value is refused, not ignored."},
+                "include_destroyed": {"type": "boolean", "description": "Include destroyed player units still retained by the game."},
                 "include_non_units": {
                     "type": "boolean",
-                    "description": "Also return missiles, decoys and other non-unit objects.",
+                    "description": "Full-information lab only. Include missiles and other objects.",
                 },
             },
         },
@@ -1830,31 +1868,31 @@ TOOLS = [
     },
     {
         "name": "sp_unit",
-        "description": "Deep detail for one unit: waypoints, current order text, formation role, max speed, EMCON, altitude, homeBaseId, virtualRecovery (off-map Return Zone availability, returning status, distance, and recovery point for aircraft/helicopters), damage (integrityPercent, damagePercent, floodingPercent, fireCount, isSinking, immobile, capsized, fires, damagedSystems) and fuel (fuelPercent, currentFuelKg, maxFuelKg, enduranceSeconds, rangeKm) when detail visibility is allowed (under v2 full-telemetry IntelPolicy, IntelPolicy.Decide returns Full for visible units; if redacted by policy, internal fields return null).",
+        "description": "Deep detail for one unit: waypoints, current order text, formation role, max speed, EMCON, altitude, homeBaseId, virtualRecovery (off-map Return Zone availability, returning status, distance, and recovery point for aircraft/helicopters), damage (integrityPercent, damagePercent, floodingPercent, fireCount, isSinking, immobile, capsized, fires, damagedSystems) and fuel (fuelPercent, currentFuelKg, maxFuelKg, enduranceSeconds, rangeKm) from the current player roster.",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_unit,
     },
     {
         "name": "sp_ammo",
-        "description": "Munition inventory of one unit as a name -> count map. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Treat this as a candidate implementation, not as proof that foreign state cannot be read - the reveal_foreign.on switch is development diagnostics only, never a product feature or an acceptance criterion. Do not report a redacted answer as an empty or broken one.",
+        "description": "Munition inventory of one unit as a name -> count map. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Do not report a redacted answer as an empty or broken one.",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_ammo,
     },
     {
         "name": "sp_weapons",
-        "description": "Each magazine entry of a unit with its minimum and maximum launch range in nautical miles. Check this before sp_attack: the game silently refuses shots inside the minimum range. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Treat this as a candidate implementation, not as proof that foreign state cannot be read - the reveal_foreign.on switch is development diagnostics only, never a product feature or an acceptance criterion. Do not report a redacted answer as an empty or broken one.",
+        "description": "Each magazine entry of a unit with its minimum and maximum launch range in nautical miles. Check this before sp_attack: the game silently refuses shots inside the minimum range. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Do not report a redacted answer as an empty or broken one.",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_weapons,
     },
     {
         "name": "sp_deck",
-        "description": "Read-only flight deck state: how many aircraft are on board / in the air, launch and landing flags, deck park slots, aviation ammunition, and the airgroup with each type's selectable loadouts. Read via ObjectBase._obp._flightDeck. Any platform that owns a deck answers here, not just carriers. A unit with no deck returns hasFlightDeck=false and supported=not_applicable; an unreadable field comes back as null rather than 0. This tool never launches, recovers or re-arms anything. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Treat this as a candidate implementation, not as proof that foreign state cannot be read - the reveal_foreign.on switch is development diagnostics only, never a product feature or an acceptance criterion. Do not report a redacted answer as an empty or broken one.",
+        "description": "Read-only flight deck state: how many aircraft are on board / in the air, launch and landing flags, deck park slots, aviation ammunition, and the airgroup with each type's selectable loadouts. Read via ObjectBase._obp._flightDeck. Any platform that owns a deck answers here, not just carriers. A unit with no deck returns hasFlightDeck=false and supported=not_applicable; an unreadable field comes back as null rather than 0. This tool never launches, recovers or re-arms anything. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Do not report a redacted answer as an empty or broken one.",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_deck,
     },
     {
         "name": "sp_sub",
-        "description": "Read-only submarine systems report for one unit: submerged / below-periscope / emergency-surface / fully-surfaced flags, whether a dive is in progress, current preset depth, telegraph, the surface and submerged speed envelopes, battery charge and remaining range on batteries, all four mast states plus the raised-mast count, noise and cavitation onset, hull crush depth and periscope depth exactly as stored, and whether a wire torpedo controller is attached. Non-submarines return isSubmarine=false and supported=not_applicable. capabilities explains where the depth/periscope/preset commands live and states plainly that mast writes and wire-torpedo control are NOT exposed. This tool never commands anything. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Treat this as a candidate implementation, not as proof that foreign state cannot be read - the reveal_foreign.on switch is development diagnostics only, never a product feature or an acceptance criterion. Do not report a redacted answer as an empty or broken one.",
+        "description": "Read-only submarine systems report for one unit: submerged / below-periscope / emergency-surface / fully-surfaced flags, whether a dive is in progress, current preset depth, telegraph, the surface and submerged speed envelopes, battery charge and remaining range on batteries, all four mast states plus the raised-mast count, noise and cavitation onset, hull crush depth and periscope depth exactly as stored, and whether a wire torpedo controller is attached. Non-submarines return isSubmarine=false and supported=not_applicable. capabilities explains where the depth/periscope/preset commands live and states plainly that mast writes and wire-torpedo control are NOT exposed. This tool never commands anything. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Do not report a redacted answer as an empty or broken one.",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_sub,
     },
@@ -1980,7 +2018,7 @@ TOOLS = [
     },
     {
         "name": "sp_attack",
-        "description": "Order a unit to attack another object by id. The relationship gate uses the game's own Taskforce.RelationshipTo: Hostile passes; Friendly is refused; Neutral and Unknown are refused too, because the game fires on a neutral contact exactly like a hostile one and nothing downstream catches a mis-identified neutral -- pass allow_neutral=true to engage a neutral on purpose, or force=true to engage an unknown relationship. It also refuses targets no sensor has detected, ranges outside the selected weapon's envelope, and targets with no usable ammunition, unless force is true. Pass validate_only=true to run every check and fire nothing (force does NOT mean dry-run). No ammo given => the game's own default lookup is used; set auto_ammo=true to let the bridge pick by range instead (longest reach is not always the right weapon). IMPORTANT: 'executed' only means the order was handed to the game. Read 'confirmation' instead: 'fired' = the magazine dropped and a round left, 'unverified' = the count had not moved yet (this is NORMAL and not a failure - rounds are deducted seconds later, so re-check sp_ammo and orderText after ~5 s), 'unavailable' = no readable count for that weapon. An order is only really dropped when both the magazine AND orderText stay unchanged, which happens when the target is already sunk.",
+        "description": "Attack an identified, currently reported contact by its object ID. Use sp_engage for a track ID. Friendly fire is refused. Use allow_neutral for intentional neutral targets. force can relax Skynet preflight checks, but the Commander broker still checks contact eligibility and authority. Use validate_only=true for a preview. Inspect the command ID, sp_commander_feedback and sp_ammo for the result. An accepted task may take several seconds to fire.",
         "inputSchema": {
             "type": "object",
             "properties": dict(
@@ -2016,12 +2054,7 @@ TOOLS = [
     },
     {
         "name": "sp_engage",
-        "description": (
-            "UI-style Engage order by player track_id (works even on unidentified Unknown contacts) or target_id. "
-            "For aircraft, resolves an appropriate weapon (or uses explicit ammo/ammo_type), auto-detaches solo wingmen unless formation=true, "
-            "and queues native MoveToEngage / LowLevelIngress / pursuit. For ships/subs/helos/land, invokes native InsertEngageTask or AutoAttackByClick. "
-            "Unknown contacts require allow_unknown=true or force=true; friendly fire is always refused. Passing formation=true requires world ticket scope."
-        ),
+        "description": "Engage a contact on the Commander player plot by track_id or identified target_id. Unknown contacts require allow_unknown=true or force=true for the Skynet preflight. Friendly fire is refused. Commander also checks the active contact and weapon. Set formation=true for the extension handling group orders, which requires a world ticket. Check feedback, ammunition and order text for effects.",
         "inputSchema": {
             "type": "object",
             "properties": dict(
@@ -2166,16 +2199,7 @@ TOOLS = [
     },
     {
         "name": "sp_launch_aircraft",
-        "description": (
-            "Launch aircraft from a carrier/flight-deck unit. With `aircraft` the bridge asks the "
-            "game for THAT type by its file name (exactly as reported in airgroupOnBoard[].fileName by sp_deck); "
-            "without it, the game picks any airframe of ObjectType.Aircraft with UnitRoles.Fighter. "
-            "Returns selectionPath so you can tell which path ran, plus airborneBefore/airborneAfter. "
-            "confirmation is always 'submitted': check GET sp_airborne afterwards to see the real "
-            "aircraft objects, because the spawn can happen a moment later. `mission` must be one of "
-            "None, CAP, Intercept, BombStrike, MissileAttack, SEAD, Jamming, AEW, Recon, MPA, "
-            "SearchAndDestroyASW or SAR - anything else is a 400 that lists them."
-        ),
+        "description": "Order a launch via Commander. Choose an aircraft fileName or aircraft_id and an explicit loadout name or loadout_id from sp_deck or sp_commander_snapshot. Set require_exact_loadout=true to refuse substitutions. Omit the aircraft to use the game fighter selection. Squadron filters and mission types use a broker extension. Check the new queue entry and then sp_airborne to verify takeoff.",
         "inputSchema": {
             "type": "object",
             "properties": dict(
@@ -2196,7 +2220,7 @@ TOOLS = [
         "description": (
             "Read the deck's child aircraft. A listed aircraft can still be waiting for takeoff. "
             "Each row's isInFlight reports the native flight flag, or null for destroyed or unreadable entries. "
-            "A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Treat this as a candidate implementation, not as proof that foreign state cannot be read - the reveal_foreign.on switch is development diagnostics only, never a product feature or an acceptance criterion. Do not report a redacted answer as an empty or broken one."
+            "A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Do not report a redacted answer as an empty or broken one."
         ),
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_airborne,
@@ -2207,7 +2231,7 @@ TOOLS = [
             "Read-only: the flight-deck task queue with each task's uid, label, aircraft type, "
             "squadron, vehicle id, cancelled/isRTB/isBolter flags, startTime and duration. "
             "The uid is the handle sp_abort_task needs to cancel exactly one task."
-            "A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Treat this as a candidate implementation, not as proof that foreign state cannot be read - the reveal_foreign.on switch is development diagnostics only, never a product feature or an acceptance criterion. Do not report a redacted answer as an empty or broken one."
+            "A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Do not report a redacted answer as an empty or broken one."
         ),
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_decktasks,
@@ -3690,7 +3714,7 @@ TOOLS[1]['inputSchema']['properties']['status']['enum'].append('executed')
 for item in TOOLS:
     if item['name'] == 'sp_launch_aircraft':
         item['inputSchema']['required'] = ['unit_id','loadout']
-        item['inputSchema']['properties']['loadout']['description'] = 'Required explicit loadout from sp_deck; the Bridge rejects an omitted loadout.'
+        item['inputSchema']['properties']['loadout']['description'] = 'Required loadout name from sp_deck or a current Commander loadout_id.'
 
 import ticket_main
 TOOLS.extend({**spec, 'handler': (lambda args, name=spec['name']: ticket_main.execute(name,args))}

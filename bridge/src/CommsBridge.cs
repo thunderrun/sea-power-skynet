@@ -31,7 +31,7 @@ using System.Text;
 using System.Threading;
 using Newtonsoft.Json.Linq;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     /// <summary>One line of the harness link, already reduced to what a panel may draw.</summary>
     public sealed class CommsItem
@@ -329,7 +329,7 @@ namespace SeaPowerAgentBridge
         }
 
         // A hold that disappears when the scene reloads is not a stop. It is a file next to
-        // bridge.log, like session_gate.on and reveal_foreign.on: inspectable, and gone when
+        // bridge.log, like session_gate.on: inspectable, and gone when
         // the operator deletes it.
         private static bool PersistHold(bool on, string source)
         {

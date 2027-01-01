@@ -1,6 +1,6 @@
 # seapower-tactical-play
 
-[Skynet installation](../README.md) · [简体中文安装指南](../README.zh-CN.md) · [Bundled bridge](https://github.com/thunderrun/sea-power-skynet/tree/main/bridge)
+[Skynet installation](../README.md) · [简体中文安装指南](../README.zh-CN.md) · [Commander MCP orders and feedback](../arena/SKYNET_MCP.md)
 
 AI agent skill, tactical doctrine, API operational notes, and Python helper scripts for playing **Sea Power: Naval Combat in the Missile Age** continuously via the [`dsh-seapower-mcp`](https://github.com/BelisariusDora/dsh-seapower-mcp) HTTP bridge (`http://127.0.0.1:19080`).
 

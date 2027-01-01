@@ -6,11 +6,11 @@
 
 **把舰桥交给 AI 值班。回来记得查航海日志。**
 
-Skynet 让 Codex 等支持 MCP 的 AI 客户端接入《Sea Power: Naval Combat in the Missile Age》。你可以先让 AI 读一遍当前局势、核对任务进度，再决定要不要让它操作游戏。想看看同一场景多跑几次会发生什么，还可以用独立的无窗口副本做对比，逐次查看运行记录。
+Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等客户端的 MCP 工具和独立实验室中的 AI 对战都使用同一套 BepInEx 插件。你可以为双方分别选择 AI，以 1 倍速观战，并在赛后核对命令、目标和损失。
 
 | 组件 | 用途 |
 | --- | --- |
-| [Bridge 桥接插件](bridge/) | 连接游戏与本机 MCP 服务。可以先做只读检查。 |
+| [MCP 接口](arena/SKYNET_MCP.md) | 读取己方态势，通过 Commander 的 `SurfaceCommandBroker` 下令并核对游戏回执。 |
 | [Commander 指挥技能](commander/) | 给 AI 使用的 `seapower-tactical-play` 技能、参考资料和 Python 辅助脚本。 |
 | [Headless 无窗口运行器](headless/) | 使用独立的游戏配置，支持重复运行、记录模拟时间和生成战役报告。 |
 | [Skynet Commander](arena/) | 在游戏中设置双方 AI，分配舰艇与编队，查看战术地图、电影镜头和回放。 |
@@ -29,9 +29,9 @@ Skynet 让 Codex 等支持 MCP 的 AI 客户端接入《Sea Power: Naval Combat 
 
 模型对战会使用已登录的 `codex.exe` 和 `agy.exe`，并消耗相应账户的额度。英方由单一 GPT-6.3 Astra 会话指挥。阿方在 **Helium** 短测中只用 Helium，在 **Live** 模式中使用 Neon Orchestrator 和 Helium。**Team** 模式把规划和执行分配给独立的 Neon 和 Helium 会话。[对战指南](headless/DUELS.md) 列出了模型标识、时限和回放方法。
 
-对战开始后，在第二个终端运行 `.\Run-Duel.bat -Mode Watch` 即可只读观战。使用 `-Mode Report` 生成离线战报，使用 `-Mode Scores` 查看本地赛绩。用相同参数再开一局并加上 `-SwapSides`，双方就会交换阵营。
+对战开始后，在第二个终端运行 `.\Run-Duel.bat -Mode Watch` 即可只读观战。使用 `-Mode Report` 生成离线战报，使用 `-Mode Scores` 查看本地赛绩。加上 `-SwapSides` 可交换阵营进行一局。`-Paired` 会以相同参数连续运行两局，每局重新启动游戏与模型会话，第二局交换阵营。
 
-如需在正常 Steam 游戏中使用 Commander，先退出游戏，运行 `Install.bat -Commander`。请停用单独订阅的 Commander 创意工坊版本，避免重复加载。启动游戏后在主菜单打开 **Commander OFF**，按需启用各项功能。只安装原有桥接插件仍可使用 `Install.bat`。
+正常游玩 Steam 版时，先退出游戏，再运行 `Install.bat`。安装程序会升级由 Skynet 管理的旧版本并备份旧桥接插件。请先停用单独安装的 Commander 与 Agent Bridge 工坊版，避免重复加载。在主菜单打开 **Commander OFF** 可设置各项功能。使用 MCP 让 Codex 接管己方时，请关闭面板中的己方 AI。
 
 ## 实战示例 · UK07
 
@@ -43,18 +43,18 @@ Skynet 在聊天中实时汇报任务进展，并在任务结束后总结结果�
 
 ## 安装与首次启动
 
-需要 Windows x64、Steam 版游戏、游戏目录写入权限，以及兼容的模组加载器。`main` 分支的 `payload/` 目录已包含编译好的两个插件，`Install.bat` 会自动使用 PATH 中的 Python 3.11+ 或自动下载并校验独立运行环境，无需编译器。你可以直接克隆 `main`，也可以让 AI 智能体克隆并运行 `Install.bat`。
+需要 Windows x64、受支持的 Steam 版游戏（0.9.3/261116 或 0.9.3/261216）和游戏目录写入权限。`main` 分支的 `addons/` 包含预编译的 Commander，`payload/` 包含无窗口实验室控制器。安装程序优先使用 PATH 中的 Python 3.11+，也可以下载并校验独立运行环境，同时为配套服务准备并校验独立的 Node.js 24。
 
-1. **首次使用先装加载器。** 已装好 Keel 或[独立版 AnchorChain](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html) 的玩家可以跳过。其他玩家请在 Steam 订阅 [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459)，打开创意工坊目录 `steamapps\workshop\content\1286220\3835527459`，运行 `KeelSetup.exe`，点击 **Install**。
-2. **退出游戏。** 将 `https://github.com/thunderrun/sea-power-skynet.git` 克隆到路径较短的本地文件夹（或让 AI 智能体克隆），然后运行 **`Install.bat`**。程序会查找 Steam 游戏库、校验插件、部署桥接文件并测试 MCP 启动。若未找到加载器，会提示补装。
-3. **在游戏的 Mods 菜单启用模组。** 勾选加载器和 **海权 Agent 桥接（Sea Power Agent Bridge）**，重启游戏。如果还订阅了工坊版桥接插件，只启用其中一份。
-4. **进入主菜单后双击 `Check.bat`。** 同时看到 `MCP OK` 和 `Live game bridge OK` 才表示游戏连接验证通过。若显示离线，说明本机服务已启动，游戏端连接仍待检查。
+1. **准备 BepInEx 5 x64。** 已安装可跳过。也可以在 Steam 订阅 [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459)，运行 `steamapps\workshop\content\1286220\3835527459` 中的 `KeelSetup.exe` 并点击 **Install**。Skynet 直接通过 BepInEx 加载。
+2. **退出游戏。** 将 `https://github.com/thunderrun/sea-power-skynet.git` 克隆到路径较短的本地文件夹，或解压 Windows 安装包。运行 **`Install.bat`** 查找游戏、检查版本、安装 Commander 并测试 MCP 服务。
+3. **从 Steam 启动游戏。** 游戏面板和 MCP 接口共用 Commander 插件。只用 MCP 时可以让面板保持关闭。
+4. **进入主菜单后双击 `Check.bat`。** 同时看到 `MCP OK` 和 `Live Commander SurfaceCommandBroker OK` 表示已验证游戏连接和插件版本。离线时只能验证客户端。请载入任务后再测试态势和命令。
 
 ### 接入 AI 客户端
 
 **Codex 用户**　如果能在命令行运行 `codex.exe`，双击 **`Connect-Codex.bat`**，然后重启 Codex。这一步会注册名为 `seapower` 的 MCP 服务，并将技能复制到 `$CODEX_HOME\skills\seapower-tactical-play`，默认位于 `%USERPROFILE%\.codex\skills`。已有技能会原样保留，遇到配置不同的同名服务时会停止并提示检查。
 
-**其他客户端**　打开 `%LOCALAPPDATA%\SeaPowerSkynet`，把 `mcp.json` 中的 `seapower` 条目合并到客户端的 MCP 配置中。目录中也提供了 `codex.toml` 配置片段。若客户端支持技能，可将 `app\commander` 复制到其技能目录，命名为 `seapower-tactical-play`。如需在游戏内聊天，请另外参阅[通联配置指南](bridge/doc/DEPLOY.md)。
+**其他客户端**　打开 `%LOCALAPPDATA%\SeaPowerSkynet`，把 `mcp.json` 中的 `seapower` 条目合并到客户端的 MCP 配置中。目录中也提供了 `codex.toml` 配置片段。若客户端支持技能，可将 `app\commander` 复制到其技能目录，命名为 `seapower-tactical-play`。另请参阅 [MCP 示例与权限说明](arena/SKYNET_MCP.md)。
 
 接入后新建一个对话，先试试这句话。
 
@@ -64,7 +64,7 @@ Skynet 在聊天中实时汇报任务进展，并在任务结束后总结结果�
 
 在战役地图上，调用 `sp_campaign_repair({"ship":"General Belgrano C-4","validate_only":true})` 可预览送修条件。补充弹药用 `sp_campaign_rearm`。派舰离队前请先核对费用和预计归队时间。详见[战役送修与补给](bridge/doc/layer1_bridge.md#战役送修与补给)。
 
-桥接插件可以改变游戏状态。请将 `127.0.0.1:19080` 限于本机使用，只接入信任的客户端，交出控制权前先存档。安装程序不会自动开局、开启全图可见、修改 Steam 设置或登录 AI 账号。
+请将 `127.0.0.1:19080` 限于本机使用，只接入信任的客户端，交出控制权前先存档。桌面 MCP 提供己方部队和已报告的接触目标。只有在独立实验室中明确启用战役裁判时才能读取全图。安装程序不会自动开局、修改 Steam 设置或登录 AI 账号。
 
 ## 可选功能 · 无窗口实验室
 
@@ -85,7 +85,7 @@ $sky = Join-Path $env:LOCALAPPDATA 'SeaPowerSkynet'
 | --- | --- |
 | 找不到 Steam 游戏 | 在 PowerShell 中执行 `.\Install.bat -GameDirectory "D:\SteamLibrary\steamapps\common\Sea Power"`，换成真实的游戏路径，避免使用目录联接。 |
 | 更新版本 | 退出游戏和使用桥接的客户端，在 `main` 分支执行 `git pull`（或让 AI 智能体拉取更新），重新运行 `Install.bat`。自定义设置、角色说明、头像和翻译会保留。被替换的文件备份在 `%LOCALAPPDATA%\SeaPowerSkynet\backups`。 |
-| 排查连接 | 模组目录为 `Sea Power_Data\StreamingAssets\dsh-spmcp`。可查看 `BepInEx\Keel-report.txt` 或 `BepInEx\LogOutput.log`。`Check.bat` 返回 0 表示在线且版本匹配，2 表示离线或依赖不全，1 表示出错。 |
+| 排查连接 | 模组目录为 `BepInEx\plugins\SkynetCommander`。查看 `BepInEx\LogOutput.log` 排查问题。`Check.bat` 返回 0 表示在线且版本匹配，2 表示离线或依赖不全，1 表示出错。 |
 | 卸载 | 退出游戏，运行 `Uninstall.bat`。程序会还原被替换的原文件，并保留手动改过的文件、备份、独立 Python 和实验室。客户端配置和技能需单独处理。Codex 可用 `codex mcp remove seapower` 移除服务。清理剩余目录前请保存需要的实验结果。 |
 
 ## 开发与来源

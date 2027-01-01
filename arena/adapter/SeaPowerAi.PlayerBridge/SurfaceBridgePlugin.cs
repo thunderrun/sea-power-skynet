@@ -123,6 +123,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 
     private void Awake()
     {
+        // One BepInEx entry point. A private duel never starts an HTTP listener.
+        Skynet.Core.Assets=Path.Combine(UnityEngine.Application.streamingAssetsPath,"dsh-spmcp");
+        if (!UnityEngine.Application.isBatchMode && Environment.GetEnvironmentVariable("SKYNET_ARENA")!="1")
+        {
+            Skynet.CommanderMcp.PlayerAiActive=()=>player.Active is {PlayerMode:true,Drained:false};
+            gameObject.AddComponent<Skynet.McpHost>();
+            Logger.LogInfo("Skynet MCP hosted by Commander / SurfaceCommandBroker");
+        }
         // A private lab can also run solo clock or campaign trials. Never attach
         // a second commander to those runs or load desktop provider preferences.
         if (UnityEngine.Application.isBatchMode && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SEAPOWER_LAB_RUN_ID"))
@@ -487,6 +495,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {link.Drained=true;link.Mailbox.CloseAfterPending();link.MainDrained.Set();}
     private void OnDestroy()
     {
+        Skynet.CommanderMcp.Reset();
+        Skynet.CommanderMcp.PlayerAiActive=null;
         if(watchingScenes){SceneManager.sceneLoaded-=MissionSceneLoaded;SceneManager.sceneUnloaded-=MissionSceneUnloaded;}
         lock(linkActivation)gameClosing.Set();
         try{

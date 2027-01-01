@@ -68,7 +68,7 @@ using System;
 using Newtonsoft.Json.Linq;
 using SeaPower;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class UnitTypeGate
     {

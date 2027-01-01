@@ -58,6 +58,7 @@ def build_info(lab, mission=None):
         mission_hash = hashlib.sha256(scenario.read_bytes()).hexdigest()
     return {"game_version": installed["version"], "game_build": installed["build"], "scripts_sha256": scripts,
             "runner_sha256": rules.hexdigest(), "mission_sha256": mission_hash,
+            "controller_sha256": marker["controller_sha256"].lower(),
             "component_sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
             "commander_version": (plugin / "VERSION").read_text("utf-8").strip(),
             "adapter_sha256": hashes["SeaPowerAi.PlayerBridge.dll"], "node_sha256": hashes["runtime/node.exe"]}

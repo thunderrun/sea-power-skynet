@@ -2,7 +2,7 @@
 //
 // THE CLASS IS CALLED UnitControl, NOT Control: src\UiBridge.cs:576 already has
 // `private static void ControlChecks(JObject r, Control c)` where that Control is
-// Noesis.Control (UiBridge.cs:31 `using Noesis;`). A SeaPowerAgentBridge.Control would win
+// Noesis.Control (UiBridge.cs:31 `using Noesis;`). A SeaPowerAi.Skynet.Control would win
 // name resolution inside the namespace and turn that parameter into CS0721 (a static type
 // cannot be a parameter). The file name is the one the task asked for; the type name has to
 // step aside.
@@ -63,7 +63,7 @@ using System.Text;
 using Newtonsoft.Json.Linq;
 using SeaPower;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class UnitControl
     {

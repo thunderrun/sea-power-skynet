@@ -6,11 +6,11 @@ Use [the duel runner](../headless/DUELS.md) for Codex versus Antigravity in a pr
 
 ## Install in the Steam game
 
-1. Prepare [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) and exit Sea Power. Disable a separate Commander Workshop item first. Running both copies would load the same plugin ID twice.
-2. In the Skynet checkout or extracted distribution, run `Install.bat -Commander`. The installer checks the game assembly, the add-on archive and the Windows x64 Node.js download. Supported builds are 0.9.3/261116 and 0.9.3/261216.
+1. Install BepInEx 5 x64, for example through [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459). Disable separate Workshop copies of Commander and Agent Bridge, then exit Sea Power.
+2. In the Skynet checkout or extracted distribution, run `Install.bat`. It checks the game assembly, Commander archive and Windows x64 Node.js download. Supported builds are 0.9.3/261116 and 0.9.3/261216.
 3. Start Sea Power from Steam. Open **Commander OFF** and choose **Enable Commander**. Leave both commander switches off for camera and recording alone.
 
-The adapter lives in `BepInEx\plugins\SkynetCommander`. Data and provider settings are separate in `%LOCALAPPDATA%\SeaPowerSkynet\Commander`. Re-running the Skynet installer upgrades a managed copy. **Check.bat** verifies its files alongside the original bridge. **Uninstall.bat** removes the managed components and preserves personal settings, recordings, backups and private labs. A normal game and a duel are independent.
+The plugin lives in `BepInEx\plugins\SkynetCommander`. Data and provider settings are separate in `%LOCALAPPDATA%\SeaPowerSkynet\Commander`. **Check.bat** verifies the managed files, MCP client and live broker identity. **Uninstall.bat** preserves personal settings, recordings, backups and private labs. See [Commander and MCP](SKYNET_MCP.md) for the authority rules and direct native orders.
 
 ## Play
 

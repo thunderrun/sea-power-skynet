@@ -47,7 +47,7 @@ using Newtonsoft.Json.Linq;
 using SeaPower;
 using UnityEngine;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class Sonobuoy
     {

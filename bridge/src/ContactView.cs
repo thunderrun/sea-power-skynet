@@ -65,7 +65,7 @@ using Vehicle = SeaPower.Vehicle;
 using VehicleComponent = SeaPower.VehicleComponent;
 using EcsWorld = Unity.Entities.World;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class ContactView
     {

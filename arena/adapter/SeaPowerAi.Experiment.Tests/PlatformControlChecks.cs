@@ -98,6 +98,35 @@ public static class PlatformControlChecks
         snapshot=Capture();var invalid=SurfaceCommandBrokerChecks.Command(snapshot,"bad-setting");invalid.Kind=CommandKind.SetPlatformSetting;invalid.Waypoints=null;invalid.NavigationPolicy=NavigationPolicy.Unspecified;
         invalid.SettingId="sensor-999";invalid.SettingValue="on";
         Check(Apply(invalid).Stage==FeedbackStage.Rejected && ship._userRoot.AddCalls==0,"invalid native control fails quietly without route changes");
+        // An MCP-only control must pass the same gates as all other commands.
+        CommandEnvelope Extension(string id)
+        {
+            var order=SurfaceCommandBrokerChecks.Command(Capture(),id);
+            order.Kind=CommandKind.SetPlatformSetting;order.Waypoints=null;order.NavigationPolicy=NavigationPolicy.Unspecified;
+            order.SettingId="skynet-extension";order.SettingValue="telegraph";
+            return order;
+        }
+        int executions=0;
+        bool Change(){executions++;return true;}
+        Check(Apply(Extension("untrusted-wire")).Stage==FeedbackStage.Rejected,"wire input alone cannot invoke a local extension");
+        var local=Extension("guarded");
+        var bytes=ContractJson.Encode(local);
+        Check(broker.Submit(bytes,wall-9).Stage==FeedbackStage.Queued,"local action queued");
+        Check(!broker.ApplyLocalExtension(wall-8,true,"wrong-id",Change) && executions==0,"wrong callback binding leaves the queue intact");
+        Check(broker.ApplyLocalExtension(wall-7,true,local.CommandId,Change) && executions==1,"bound callback applied once");
+        Check(broker.TryTakeFeedback(out var localResult) && localResult?.Stage==FeedbackStage.Completed &&
+              ContractValidation.Feedback(localResult)==null,"local action has normal native feedback");
+        Check(broker.Submit(bytes,wall-6).Stage==FeedbackStage.Completed && !broker.HasPendingApplications && executions==1,"a replay never repeats application");
+        var foreign=Extension("foreign");foreign.ActorId="actor-not-ours";
+        Check(broker.Submit(ContractJson.Encode(foreign),wall-9).Stage==FeedbackStage.Rejected && !broker.HasPendingApplications,"foreign actor rejected before callback");
+        foreach(var condition in new[]{"rate","stale"})
+        {
+            var veto=Extension("veto-"+condition);
+            Check(broker.Submit(ContractJson.Encode(veto),wall-9).Stage==FeedbackStage.Queued,"guard test queued");
+            Check(broker.ApplyLocalExtension(condition=="stale"?wall+12000:wall-8,condition!="rate",veto.CommandId,Change) &&
+                  broker.TryTakeFeedback(out var rejected) && rejected?.Stage==FeedbackStage.Rejected && executions==1,
+                  "command admission vetoes the callback on "+condition);
+        }
         foreach (var target in new SeaPower.ObjectBase[]{new SeaPower.Aircraft {Owned=false},new SeaPower.Submarine {Owned=false},new SeaPower.ObjectBase {Owned=false}})
         {
             track.ExecutionTarget=target;track.ReportedRelation=SeaPower.RelationsState.Unknown;

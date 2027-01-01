@@ -1,4 +1,4 @@
-"""Build the optional Windows Commander component from vendored MIT source."""
+"""Build Skynet's Commander runtime, including desktop and lab MCP services."""
 from __future__ import annotations
 
 import argparse
@@ -32,7 +32,10 @@ def build(game: Path, *, reuse_dependencies=False):
     if not reuse_dependencies:
         subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=ARENA, check=True)
     subprocess.run([npm, "run", "build"], cwd=ARENA, check=True)
-    subprocess.run(["dotnet", "build", str(NATIVE), "-c", "Release", "-p:DebugSymbols=false",
+    sources = [*ARENA.glob("adapter/*/*.cs"), *ARENA.glob("adapter/*/*.csproj"),
+               *ROOT.glob("bridge/src/*.cs"), ARENA / "Directory.Build.props", ARENA / "VERSION"]
+    stamp = hashlib.sha256("".join(digest(p) for p in sorted(sources)).encode("ascii")).hexdigest()[:24]
+    subprocess.run(["dotnet", "build", str(NATIVE), "-c", "Release", "-p:DebugSymbols=false", f"-p:SkynetStamp={stamp}",
                     "-p:DebugType=None", f"-p:GameDir={game}", f"-p:BepInExDir={game / 'BepInEx/core'}"],
                    cwd=ROOT, check=True)
     OUT.parent.mkdir(exist_ok=True)
@@ -40,6 +43,7 @@ def build(game: Path, *, reuse_dependencies=False):
         stage = Path(temp) / "plugin"
         app = stage / "app"
         app.mkdir(parents=True)
+        (stage / "SkynetCommander.build").write_bytes((stamp + "\n").encode("ascii"))
         subprocess.run(["node", "workshop/bundle-host.mjs", str(app)], cwd=ARENA, check=True)
         shutil.copytree(ARENA / "dist/companion", app / "dist/companion")
         (app / "docs").mkdir()
@@ -49,6 +53,7 @@ def build(game: Path, *, reuse_dependencies=False):
             shutil.copy(NATIVE / "bin/Release/net472" / f"SeaPowerAi.{name}.dll", stage)
         for name in ("LICENSE", "VERSION", "workshop/NOTICE.txt", "workshop/_info.ini"):
             shutil.copy(ARENA / name, stage)
+        shutil.copyfile(ROOT / "bridge/LICENSE", stage / "Skynet-MCP-LICENSE.txt")
         for module, name in (("fflate", "fflate"), ("@aws-sdk/core", "AWS-SDK")):
             shutil.copyfile(ARENA / "node_modules" / module / "LICENSE", stage / f"{name}-LICENSE.txt")
         bundle = Path(temp) / OUT.name

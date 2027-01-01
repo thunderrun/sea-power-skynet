@@ -6,11 +6,11 @@
 
 **Give your AI the watch. Ask for the log.**
 
-Skynet connects an MCP client such as Codex to *Sea Power: Naval Combat in the Missile Age*. Ask the agent to read the current scenario, check progress or play under your direction. The optional runner can load a scenario in a separate, windowless copy of the game and record what happened.
+Skynet 2 runs on [Sea Power Commander](arena/). Its BepInEx plugin powers the in-game panel, the MCP tools for Codex and other clients, and both sides of a private AI match. Choose a commander for each side, follow the match at 1× and review the orders and objectives afterward.
 
 | Component | What you get |
 | --- | --- |
-| [Bridge](bridge/) | An in-game plugin and a local MCP server. Start with a read-only connection check. |
+| [MCP integration](arena/SKYNET_MCP.md) | Read the player picture, send orders through Commander’s `SurfaceCommandBroker` and check native feedback. |
 | [Commander](commander/) | The `seapower-tactical-play` skill, references and Python helpers for your agent. |
 | [Headless runner](headless/) | A separate game profile, repeatable runs, simulation logs and campaign reports. |
 | [Skynet Commander](arena/) | The in-game Commander panel, AI on either side, delegation, tactical map, cinematic camera and replays. |
@@ -29,9 +29,9 @@ Use PowerShell 7.4+, Windows x64 and your Steam installation. Use Python 3.11+ o
 
 The model modes use your signed-in `codex.exe` and `agy.exe` and consume account quota. Britain uses a single GPT-6.3 Astra conversation. Argentina uses Helium for a short trial or Neon Orchestrator with Helium for **Live**. The **Team** mode runs separate Neon planner and Helium executor conversations. [Duel setup and scoring](headless/DUELS.md) covers the exact model IDs, limits and replay controls.
 
-During a match, run `.\Run-Duel.bat -Mode Watch` in a second terminal for a read-only spectator view. Use `-Mode Report` for an offline debrief and `-Mode Scores` to review local results. Repeat a model matchup with `-SwapSides` to give the commanders the opposite fleets.
+During a match, run `.\Run-Duel.bat -Mode Watch` in a second terminal for a read-only spectator view. Use `-Mode Report` for an offline debrief and `-Mode Scores` to review local results. Add `-SwapSides` to reverse the fleets for one game. Use `-Paired` for two fresh games with the same settings, one per assignment.
 
-To use Commander during ordinary Steam play, exit the game and run `Install.bat -Commander`. Keep a separate Workshop copy of Commander disabled. Open **Commander OFF** at the main menu and enable the features you want. The original `Install.bat` command still supports bridge-only installations.
+For ordinary Steam play, exit the game and run `Install.bat`. The installer upgrades managed v1 copies and backs up the old Agent Bridge. Disable separate Workshop copies of Commander and Agent Bridge to prevent duplicate plugins. Open **Commander OFF** at the main menu for the in-game features. When Codex has the watch through MCP, leave Commander’s player-side AI off.
 
 ## Skynet in action · UK07
 
@@ -43,18 +43,18 @@ Skynet posts live updates in chat during the mission and summarizes the results 
 
 ## Get running
 
-You need the Windows x64 Steam game, write access to its folder and a compatible mod loader. The `main` branch ships both prebuilt plugins in `payload/`, and `Install.bat` uses Python 3.11+ on PATH or auto-downloads a checksummed private runtime. No compiler is needed — clone `main` directly or ask your AI coding agent to clone it and run `Install.bat`.
+You need Windows x64, a supported Steam build (0.9.3/261116 or 0.9.3/261216) and write access to the game folder. `main` ships the prebuilt Commander bundle in `addons/` and a windowless lab controller in `payload/`. The installer uses Python 3.11+ on PATH or downloads a verified private runtime. It also verifies a private Node.js 24 download for the companion.
 
-1. **Prepare the loader once.** If you already use Keel or [standalone AnchorChain](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html), keep it. Otherwise subscribe to [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) on Steam, open its Workshop folder under `steamapps\workshop\content\1286220\3835527459` and run `KeelSetup.exe` → **Install**.
-2. **Exit Sea Power.** Clone `https://github.com/thunderrun/sea-power-skynet.git` to a short local path (or ask your AI agent to clone it), then run **`Install.bat`**. It finds Steam libraries, verifies the plugins, installs the bridge and checks MCP startup. A missing loader produces a warning.
-3. **Open Mods in the game.** Enable your loader and **Sea Power Agent Bridge**, then restart the game. Enable only one copy of the bridge if you also use a Workshop version.
-4. **Double-click `Check.bat`** at the main menu. Look for `MCP OK` and `Live game bridge OK`. An offline result means the local client started but the game connection is still unverified.
+1. **Prepare BepInEx 5 x64.** If it’s already installed, keep it. Otherwise install [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) using `KeelSetup.exe` from `steamapps\workshop\content\1286220\3835527459`. Skynet loads directly through BepInEx.
+2. **Exit Sea Power.** Clone `https://github.com/thunderrun/sea-power-skynet.git` to a short local path or extract the Windows package. Run **`Install.bat`** to locate the game, check compatibility, install Commander and test MCP startup.
+3. **Start Sea Power from Steam.** The Commander panel and local MCP connection share the same game plugin. You can leave the panel switched off when using only MCP.
+4. **Double-click `Check.bat`** at the main menu. Look for `MCP OK` and `Live Commander SurfaceCommandBroker OK`. An offline result verifies the client only. Load a mission to test observations and orders.
 
 ### Connect an agent
 
 **Codex** · With `codex.exe` on PATH, double-click **`Connect-Codex.bat`** and restart Codex. This optional step registers the `seapower` MCP server and copies the skill into `$CODEX_HOME\skills\seapower-tactical-play` (default `%USERPROFILE%\.codex\skills`). It leaves an existing skill intact and refuses to replace a different server of the same name.
 
-**Other clients** · Open `%LOCALAPPDATA%\SeaPowerSkynet`. Merge the `seapower` entry from `mcp.json` into your client's MCP settings. A `codex.toml` snippet is also available. For skill-aware clients, copy `app\commander` into the client's skills folder as `seapower-tactical-play`. The [optional in-game chat setup](bridge/doc/DEPLOY.md) has separate requirements.
+**Other clients** · Open `%LOCALAPPDATA%\SeaPowerSkynet` and merge the `seapower` entry from `mcp.json` into your client’s MCP settings. A `codex.toml` snippet is also available. For skill-aware clients, copy `app\commander` into the client’s skills folder as `seapower-tactical-play`. See [MCP examples and authority](arena/SKYNET_MCP.md).
 
 Try this first in a new conversation with your connected agent.
 
@@ -64,7 +64,7 @@ With the After Action Report open, call `sp_mission_debrief({})` or run `python 
 
 On the campaign map, preview a repair with `sp_campaign_repair({"ship":"General Belgrano C-4","validate_only":true})`. Use `sp_campaign_rearm` for ammunition. Review the quote before sending a ship away. See the [campaign commands](commander/README.md#campaign-repairs-and-rearming) for dispatch and verification.
 
-The bridge can change game state. Keep `127.0.0.1:19080` local, use a trusted client and save before granting control. Installation does not start gameplay, enable reveal-all, edit Steam settings or connect an AI account.
+Keep `127.0.0.1:19080` local, use a trusted client and save before granting control. Desktop MCP exposes your own roster and reported contacts. Only the explicitly enabled campaign referee can request the full picture in a private lab. Installation leaves gameplay, Steam settings and AI accounts alone.
 
 ## Optional windowless lab
 
@@ -85,7 +85,7 @@ Look for `advanced_seconds` and `target_reached`. Each run writes a journal unde
 | --- | --- |
 | Steam detection failed | In PowerShell, run `.\Install.bat -GameDirectory "D:\SteamLibrary\steamapps\common\Sea Power"` with your game folder. Use a physical directory without junctions. |
 | Update | Close the game and bridge clients, run `git pull` on `main` (or ask your AI agent to update) and run `Install.bat` again. It keeps custom settings, persona, portraits and translations. Replaced files are backed up under `%LOCALAPPDATA%\SeaPowerSkynet\backups`. |
-| Diagnose | The mod lives under `Sea Power_Data\StreamingAssets\dsh-spmcp`. Inspect `BepInEx\Keel-report.txt` or `BepInEx\LogOutput.log`. `Check.bat` returns 0 for a live match, 2 for an offline or incomplete setup, and 1 for an error. |
+| Diagnose | Look under `BepInEx\plugins\SkynetCommander` and inspect `BepInEx\LogOutput.log`. `Check.bat` returns 0 for a matching live plugin, 2 for an offline or incomplete setup, and 1 for an error. |
 | Remove | Exit the game and run `Uninstall.bat`. It restores replaced originals and keeps edited files, backups, the private runtime and the optional lab. Remove any client entry you added (for Codex, `codex mcp remove seapower`) and review the copied skill separately. Save any lab results before deleting leftover files. |
 
 ## Development

@@ -12,7 +12,7 @@
 //     and nothing is ever upscaled.
 //
 // Threading: Dispatch/Status/Png run on the HTTP worker thread and touch no Unity API.
-// Tick() runs from BridgeBehaviour.Update() (main thread) and starts one end-of-frame
+// Tick() runs from McpHost.Update() (main thread) and starts one end-of-frame
 // coroutine. The HTTP thread never waits on Unity.
 using System;
 using System.Collections;
@@ -21,7 +21,7 @@ using System.IO;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class Shots
     {

@@ -65,11 +65,12 @@ class DuelTests(unittest.TestCase):
         (addon/"app/docs").mkdir(parents=True)
         row = {"version": "0.9.3", "build": 261116, "sha256": "abcdef"}
         (addon/"app/docs/native_actions.json").write_text(json.dumps({"game": {"supported_builds": [row]}}))
-        (game/"headless-lab.json").write_text('{"scripts_sha256":"ABCDEF","private":"SECRET"}')
+        (game/"headless-lab.json").write_text('{"scripts_sha256":"ABCDEF","controller_sha256":"987ABC","private":"SECRET"}')
         (addon/"VERSION").write_text("0.17.1\n")
         (addon/"skynet-component.json").write_text('{"SeaPowerAi.PlayerBridge.dll":"bridge","runtime/node.exe":"node"}')
         record = build_info(self.path)
         self.assertEqual(record["game_build"], 261116)
+        self.assertEqual(record["controller_sha256"], "987abc")
         self.assertEqual(record["commander_version"], "0.17.1")
         self.assertNotIn("SECRET", json.dumps(record))
         (game/"headless-lab.json").write_text('{"scripts_sha256":"WRONG"}')

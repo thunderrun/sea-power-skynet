@@ -63,14 +63,13 @@ class ReadOnlyTelemetryTests(unittest.TestCase):
         self.assertIn("BuildUnitFuelDetail", ext_src)
         self.assertIn("AppendUnitHealthSummary", ext_src)
 
-    def test_unit_docs_align_with_v2_intel_policy(self):
-        # Under v2 IntelPolicy.Decide returns Full; sp_units/sp_unit descriptions must not
-        # falsely promise that foreign hulls are always null/redacted in v2.
+    def test_unit_docs_align_with_commander_visibility(self):
         unit_desc = mcp_server.TOOLS_BY_NAME["sp_unit"]["description"]
         units_desc = mcp_server.TOOLS_BY_NAME["sp_units"]["description"]
-        self.assertIn("v2 full-telemetry IntelPolicy", unit_desc)
-        self.assertIn("v2 full-telemetry IntelPolicy", units_desc)
-        self.assertNotIn("foreign hulls return null", unit_desc.lower())
+        self.assertIn("player roster", unit_desc)
+        self.assertIn("player roster", units_desc)
+        self.assertIn("sp_tracks", units_desc)
+        self.assertNotIn("full-telemetry", units_desc)
 
 
 if __name__ == "__main__":

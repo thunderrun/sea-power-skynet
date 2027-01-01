@@ -37,28 +37,31 @@ if ($identity.Count -ne 2 -or $identity[0] -cne 'Triassic Games' -or $identity[1
     throw 'Select the original Sea Power installation with its stock product identity.'
 }
 Get-Command robocopy -ErrorAction Stop | Out-Null
+$nativeInstaller = Join-Path $PSScriptRoot '../launcher/arena_component.py'
+$python = & (Join-Path $PSScriptRoot 'Resolve-HeadlessPython.ps1')
+$scriptsHash = (Get-FileHash -LiteralPath (Join-Path $game $scriptsRelative)).Hash
 if ($PayloadDirectory) {
-    # Validate the package before downloading anything or copying a game tree.
+    # Validate the controller and engine before copying the private game tree.
     $controllerSource = Join-Path $PayloadDirectory 'SeaPower.Headless.dll'
-    $bridgeSource = Join-Path $PayloadDirectory 'SeaPowerAgentBridge.dll'
-    $stampSource = Join-Path $PayloadDirectory 'SeaPowerAgentBridge.build'
     $controllerHash = (Get-FileHash -LiteralPath $controllerSource).Hash
-    $bridgeHash = (Get-FileHash -LiteralPath $bridgeSource).Hash
-    $stamp = (Get-Content -LiteralPath $stampSource -Raw).Trim()
-    if ($stamp -notmatch '^\d{8}T\d{6}Z (\d+) ([a-f0-9]{64})$' -or
-        [long]$Matches[1] -ne (Get-Item -LiteralPath $bridgeSource).Length -or $Matches[2] -ne $bridgeHash) {
-        throw 'SeaPowerAgentBridge.dll does not match its build stamp. Reinstall the release package.'
-    }
-    $stampHash = (Get-FileHash -LiteralPath $stampSource).Hash
     $checksums = @(Get-Content -LiteralPath (Join-Path $PayloadDirectory 'SHA256SUMS'))
-    if ($checksums.Count -ne 3 -or $checksums -notcontains "$controllerHash  SeaPower.Headless.dll" -or
-        $checksums -notcontains "$bridgeHash  SeaPowerAgentBridge.dll" -or
-        $checksums -notcontains "$stampHash  SeaPowerAgentBridge.build") {
+    if ($checksums.Count -ne 1 -or $checksums -notcontains "$controllerHash  SeaPower.Headless.dll") {
         throw 'Payload SHA-256 mismatch. Reinstall the release package.'
     }
-    $scriptsHash = (Get-FileHash -LiteralPath (Join-Path $game $scriptsRelative)).Hash
 } else {
     Get-Command dotnet -ErrorAction Stop | Out-Null
+}
+$bundle = Join-Path $PSScriptRoot '../addons/SkynetCommander.zip'
+$pin = (Get-Content -LiteralPath ([IO.Path]::ChangeExtension($bundle, 'sha256')) -Raw).Trim()
+if ($pin -ine "$((Get-FileHash -LiteralPath $bundle).Hash)  SkynetCommander.zip") {
+    throw 'Commander SHA-256 mismatch. Reinstall the release package.'
+}
+
+function Install-NativeCommander([string]$Directory) {
+    $options = @('--native-only', '--staging', $Directory)
+    if ($PayloadDirectory) { $options += @('--payload', $PayloadDirectory) }
+    & $python -I -B -X utf8 $nativeInstaller $lab @options | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Commander verification failed. The private lab was not upgraded.' }
 }
 
 function Test-ExistingLab {
@@ -66,7 +69,6 @@ function Test-ExistingLab {
     if (-not $PayloadDirectory -or -not [IO.File]::Exists($markerPath)) { return $false }
     $marker = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
     if ($marker.format -cne 'seapower-headless-v1' -or $marker.product -cne $product -or
-        $marker.controller_sha256 -ne $controllerHash -or $marker.bridge_sha256 -ne $bridgeHash -or
         $marker.loader_zip_sha256 -ne $archiveHash -or $marker.scripts_sha256 -ne $scriptsHash) { return $false }
     foreach ($file in 'Sea Power.exe','BepInEx/core/BepInEx.dll','winhttp.dll','Sea Power_Data/app.info','steam_appid.txt') {
         if (-not [IO.File]::Exists((Join-Path $stage $file))) { return $false }
@@ -74,16 +76,12 @@ function Test-ExistingLab {
     $identity = @(Get-Content -LiteralPath (Join-Path $stage 'Sea Power_Data/app.info'))
     if ($identity.Count -ne 2 -or $identity[0] -cne 'Triassic Games' -or $identity[1] -cne $product -or
         [IO.File]::ReadAllText((Join-Path $stage 'steam_appid.txt')).Trim() -cne '1286220') { return $false }
-    $expected = @{
-        $scriptsRelative = $scriptsHash
-        $controllerRelative = $controllerHash
-        "$bridgeRelative/SeaPowerAgentBridge.dll" = $bridgeHash
-        "$bridgeRelative/SeaPowerAgentBridge.build" = $stampHash
+    # Start-HeadlessLab holds initialize.lock for this lab for its whole run.
+    # The process check also covers games started by a pre-v2 runner.
+    if (Get-Process -Name 'Sea Power' -ErrorAction SilentlyContinue | Where-Object Path -EQ (Join-Path $stage 'Sea Power.exe')) {
+        throw 'This copy of the game is running.'
     }
-    foreach ($file in $expected.Keys) {
-        $path = Join-Path $stage $file
-        if (-not [IO.File]::Exists($path) -or (Get-FileHash -LiteralPath $path).Hash -ne $expected[$file]) { return $false }
-    }
+    Install-NativeCommander $stage
     return $true
 }
 
@@ -95,7 +93,7 @@ try {
     if (Test-Path -LiteralPath $stage) {
         # Repeat clicks are harmless. Never overlay a fresh package onto an existing lab.
         if (Test-ExistingLab) {
-            Write-Output "Lab already initialized at $stage. No files changed."
+            Write-Output "Lab already initialized at $stage. Verified Skynet Commander."
             return
         }
         throw "A game directory already exists at $stage. Use the existing lab or choose a fresh -LabDirectory."
@@ -118,7 +116,7 @@ try {
     [IO.Directory]::CreateDirectory($temporary) | Out-Null
     $copyLog = Join-Path $lab 'initialize-copy.log'
     $excludeDirs = @('BepInEx', 'MelonLoader', 'Mods', 'Plugins', 'UserData') | ForEach-Object { Join-Path $game $_ }
-    if ($PayloadDirectory) { $excludeDirs += Join-Path $game $bridgeRelative }
+    $excludeDirs += Join-Path $game $bridgeRelative
     $excludeFiles = @('winhttp.dll', 'version.dll', '.doorstop_version', 'doorstop_config.ini') | ForEach-Object { Join-Path $game $_ }
     Write-Host "Copying Sea Power into the private lab. This can take several minutes. Log: $copyLog"
     & robocopy $game $temporary /E /XJ /R:1 /W:1 /NP /NFL /NDL "/LOG:$copyLog" /XD @excludeDirs /XF @excludeFiles
@@ -143,15 +141,10 @@ try {
     # directory; otherwise Steam may relaunch the registered installation.
     [IO.File]::WriteAllText((Join-Path $temporary 'steam_appid.txt'), '1286220', [Text.Encoding]::ASCII)
     Expand-Archive -LiteralPath $archive -DestinationPath $temporary -Force
-    if ($PayloadDirectory) {
-        $bridgeDir = [IO.Directory]::CreateDirectory((Join-Path $temporary $bridgeRelative)).FullName
-        Copy-Item -LiteralPath $bridgeSource, $stampSource -Destination $bridgeDir
-        if ((Get-FileHash -LiteralPath (Join-Path $bridgeDir 'SeaPowerAgentBridge.dll')).Hash -ne $bridgeHash -or
-            (Get-FileHash -LiteralPath (Join-Path $bridgeDir 'SeaPowerAgentBridge.build')).Hash -ne $stampHash -or
-            (Get-FileHash -LiteralPath (Join-Path $temporary $scriptsRelative)).Hash -ne $scriptsHash) {
-            throw 'The bridge or game changed during staging. Retry with the game closed.'
-        }
-    } else {
+    if ((Get-FileHash -LiteralPath (Join-Path $temporary $scriptsRelative)).Hash -ne $scriptsHash) {
+        throw 'The game changed during staging. Retry with the game closed.'
+    }
+    if (!$PayloadDirectory) {
         $build = Join-Path $lab 'build'
         & dotnet build $project --disable-build-servers --configuration Release --output $build "-p:SeaPowerRoot=$temporary" | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'The headless controller build failed.' }
@@ -169,10 +162,10 @@ try {
     }
     if ($PayloadDirectory) {
         if ($receipt.controller_sha256 -ne $controllerHash) { throw 'Controller changed during staging.' }
-        $receipt.bridge_sha256 = $bridgeHash
-        $receipt.scripts_sha256 = $scriptsHash
     }
+    $receipt.scripts_sha256 = $scriptsHash
     $receipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $temporary 'headless-lab.json')
+    Install-NativeCommander $temporary
     # The compiler and virus scanners may briefly hold handles in the staged tree.
     # Retain a complete, verified staging copy if publishing the directory fails.
     $complete = $true

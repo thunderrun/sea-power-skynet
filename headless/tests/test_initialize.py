@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 PIN = "6C57A714A892EFB4E9E1FEF63D608A3391F30EC984031C465404E4EE381A0755"
 BRIDGE = Path("Sea Power_Data/StreamingAssets/dsh-spmcp")
+ENGINE = Path("BepInEx/plugins/SkynetCommander")
 
 
 def digest(path):
@@ -42,9 +43,17 @@ class HeadlessSetupTests(unittest.TestCase):
         self.payload = self.app / "payload"
         self.payload.mkdir(parents=True)
         (self.payload / "SeaPower.Headless.dll").write_bytes(b"controller")
-        bridge = self.payload / "SeaPowerAgentBridge.dll"
-        bridge.write_bytes(b"bridge")
-        bridge.with_suffix(".build").write_text(f"20261213T010203Z {bridge.stat().st_size} {digest(bridge)}\n")
+        (self.app / "addons").mkdir()
+        self.bundle = self.app / "addons/SkynetCommander.zip"
+        with ZipFile(self.bundle, "w") as z:
+            for assembly in ("PlayerBridge", "Adapter.Core", "Contracts", "Transport"):
+                z.writestr(f"SeaPowerAi.{assembly}.dll", b"commander")
+            z.writestr("SkynetCommander.build", "testbuild")
+            z.writestr("LICENSE", "Commander")
+            z.writestr("Skynet-MCP-LICENSE.txt", "Skynet MCP")
+            z.writestr("app/docs/native_actions.json", json.dumps({"game": {"supported_builds": [
+                {"sha256": digest(data / "Managed/Seapower-Scripts.dll").lower()}]}}))
+        self.bundle.with_suffix(".sha256").write_text(f"{digest(self.bundle).lower()}  {self.bundle.name}\n")
         checksums = "".join(f"{digest(path).lower()}  {path.name}\n" for path in self.payload.iterdir())
         (self.payload / "SHA256SUMS").write_text(checksums)
         self.state = self.install / "install.json"
@@ -56,8 +65,9 @@ class HeadlessSetupTests(unittest.TestCase):
 
         repo = Path(__file__).resolve().parents[2]
         (self.temp / "launcher").mkdir()
-        for file in ("Setup-Headless.bat", "launcher/Install-Headless.ps1"):
+        for file in ("Setup-Headless.bat", "launcher/Install-Headless.ps1", "launcher/arena_component.py"):
             shutil.copyfile(repo / file, self.temp / file)
+        shutil.copytree(self.temp / "launcher", self.app / "launcher")
         headless = self.app / "headless"
         headless.mkdir()
         shutil.copy(repo / "headless/Resolve-HeadlessPython.ps1", headless)
@@ -83,7 +93,11 @@ class HeadlessSetupTests(unittest.TestCase):
         self.assertEqual((self.stage / "Sea Power_Data/app.info").read_text().splitlines()[-1], "SeaPwrLab")
         self.assertEqual((self.stage / "steam_appid.txt").read_text(), "1286220")
         receipt = json.loads((self.stage / "headless-lab.json").read_text())
-        self.assertEqual(receipt["bridge_sha256"], digest(self.stage / BRIDGE / "SeaPowerAgentBridge.dll"))
+        self.assertEqual(receipt["engine"], "commander")
+        self.assertEqual(receipt["commander_sha256"], digest(self.bundle))
+        self.assertEqual(receipt["player_bridge_sha256"], digest(self.stage / ENGINE / "SeaPowerAi.PlayerBridge.dll"))
+        self.assertFalse((self.stage / BRIDGE / "SeaPowerAgentBridge.dll").exists())
+        self.assertFalse((self.stage / ENGINE / "runtime").exists())
         self.assertEqual(receipt["controller_sha256"], digest(self.stage / "BepInEx/plugins/SeaPower.Headless.dll"))
         self.assertEqual(receipt["loader_zip_sha256"], digest(self.loader))
         saved = self.stage / "preserve.txt"
@@ -92,7 +106,7 @@ class HeadlessSetupTests(unittest.TestCase):
         rerun = self.setup_lab(offline=False)
         self.assertEqual(rerun.returncode, 0, rerun.stderr + rerun.stdout)
         self.assertIn("already initialized", rerun.stdout)
-        staged = self.stage / BRIDGE / "SeaPowerAgentBridge.dll"
+        staged = self.stage / ENGINE / "SeaPowerAi.PlayerBridge.dll"
         staged.write_bytes(b"local modification")
         self.assertNotEqual(self.setup_lab(offline=False).returncode, 0)
         self.assertEqual(staged.read_bytes(), b"local modification")
@@ -111,19 +125,19 @@ class HeadlessSetupTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
         staged = custom / "game" / BRIDGE
         self.assertFalse((staged / "setting.ini").exists())
-        self.assertEqual((staged / "SeaPowerAgentBridge.dll").read_bytes(), b"bridge")
+        self.assertFalse((staged / "SeaPowerAgentBridge.dll").exists())
+        self.assertEqual((custom / "game" / ENGINE / "SeaPowerAi.PlayerBridge.dll").read_bytes(), b"commander")
         self.assertEqual((old / "SeaPowerAgentBridge.dll").read_bytes(), b"old")
 
     def test_installed_launcher_uses_its_own_receipt(self):
         self.local = self.temp / "different default location"
         shutil.copy(self.temp / "Setup-Headless.bat", self.app)
-        shutil.copytree(self.temp / "launcher", self.app / "launcher")
         run = self.setup_lab(cwd=self.app)
         self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
         self.assertTrue((self.stage / "headless-lab.json").exists())
         self.assertFalse((self.local / "SeaPowerSkynet").exists())
 
-    def test_refuses_corrupt_loader_and_invalid_bridge_stamp(self):
+    def test_refuses_corrupt_loader_and_invalid_commander_archive(self):
         self.loader.write_bytes(b"damaged")
         run = self.setup_lab()
         self.assertNotEqual(run.returncode, 0)
@@ -132,10 +146,11 @@ class HeadlessSetupTests(unittest.TestCase):
         run = self.setup_lab()
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("Payload SHA-256", run.stderr)
-        (self.payload / "SeaPowerAgentBridge.dll").write_bytes(b"broken")
+        (self.payload / "SeaPower.Headless.dll").write_bytes(b"controller")
+        self.bundle.write_bytes(b"broken")
         run = self.setup_lab()
         self.assertNotEqual(run.returncode, 0)
-        self.assertIn("build stamp", run.stderr)
+        self.assertIn("Commander SHA-256", run.stderr)
         self.assertFalse(self.stage.exists())
 
     def test_refuses_nested_and_unrecognized_existing_lab(self):

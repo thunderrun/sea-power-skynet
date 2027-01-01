@@ -1,6 +1,6 @@
 # Sea Power MCP：部署与接入指南
 
-发行版本为 Release 1.0（v1.0.0）。
+> Skynet 2 请按[根目录安装说明](../../README.zh-CN.md)安装。MCP 服务已集成至 Commander。下文为原版 Agent Bridge 1.0 的历史文档。
 
 Harness 接入文档按所用客户端选择。安装、启动与验收步骤请一起完成。
 

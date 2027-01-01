@@ -8,6 +8,7 @@ param(
     [ValidateRange(10, 300)][int]$HandshakeTimeout = 90,
     [scriptblock]$OnReady,
     [switch]$Arena,
+    [switch]$CommanderBridge,
     [switch]$RevealAllBridge,
     [switch]$AcknowledgeMessages
 )
@@ -18,7 +19,9 @@ $stage = Join-Path $lab 'game'
 $data = Join-Path $stage 'Sea Power_Data'
 $exe = Join-Path $stage 'Sea Power.exe'
 $assets = Join-Path $data 'StreamingAssets'
-if ($Arena -and ($RevealAllBridge -or !$OnReady -or !(Test-Path -LiteralPath (Join-Path $stage 'BepInEx/plugins/SkynetCommander/SeaPowerAi.PlayerBridge.dll')))) {
+$engine = Join-Path $stage 'BepInEx/plugins/SkynetCommander/SeaPowerAi.PlayerBridge.dll'
+if ($CommanderBridge -and $RevealAllBridge) { throw 'Choose either scoped Commander or the campaign referee.' }
+if ($Arena -and ($CommanderBridge -or $RevealAllBridge -or !$OnReady -or !(Test-Path -LiteralPath $engine))) {
     throw 'Arena requires the Commander plugin, a referee and a private run without the full-information bridge.'
 }
 if ([IO.Path]::IsPathRooted($Mission)) { throw 'Pass a mission path relative to the cloned StreamingAssets directory.' }
@@ -27,14 +30,17 @@ if ($file.PSIsContainer -or $file.Extension -ine '.ini' -or
     -not $file.FullName.StartsWith($assets + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'The mission must be a scenario .ini inside the cloned StreamingAssets directory.'
 }
-if ($RevealAllBridge -and (-not $OnReady -or -not (Test-Path -LiteralPath (Join-Path $assets 'dsh-spmcp/SeaPowerAgentBridge.dll') -PathType Leaf))) {
-    throw '-RevealAllBridge requires -OnReady and a local dsh-spmcp bridge in the lab.'
+if (($CommanderBridge -or $RevealAllBridge) -and (-not $OnReady -or -not (Test-Path -LiteralPath $engine -PathType Leaf))) {
+    throw 'In-process Commander requires -OnReady and the Commander engine in the lab.'
 }
 $marker = Get-Content -LiteralPath (Join-Path $stage 'headless-lab.json') -Raw | ConvertFrom-Json
 $identity = @(Get-Content -LiteralPath (Join-Path $data 'app.info'))
 if ($marker.format -cne 'seapower-headless-v1' -or $marker.product -cne 'SeaPwrLab' -or
     $identity.Count -ne 2 -or $identity[0] -cne 'Triassic Games' -or $identity[1] -cne $marker.product) {
     throw 'The private game copy is missing its expected lab identity.'
+}
+if ($marker.engine -cne 'commander' -or (Get-FileHash -LiteralPath $engine).Hash -ine $marker.player_bridge_sha256) {
+    throw 'This lab needs an intact Commander installation. Run Setup-Headless.bat to verify or upgrade it.'
 }
 $appIdFile = Join-Path $stage 'steam_appid.txt'
 if (-not [IO.File]::Exists($appIdFile) -or [IO.File]::ReadAllText($appIdFile).Trim() -cne '1286220') {
@@ -49,7 +55,13 @@ $lockDir = [IO.Directory]::CreateDirectory((Join-Path ([Environment]::GetFolderP
 try { $lease = [IO.File]::Open((Join-Path $lockDir.FullName 'runner.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
 catch [IO.IOException] { throw 'A headless run already holds the lab profile lock for this Windows user.' }
 $game = $null
+$installation = $null
 try {
+    $installation = [IO.File]::Open((Join-Path $lab 'initialize.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    if ((Get-FileHash -LiteralPath $engine).Hash -ine $marker.player_bridge_sha256 -or
+        (Get-FileHash -LiteralPath $plugin).Hash -ine $marker.controller_sha256) {
+        throw 'Commander changed during launch. Retry once setup finishes.'
+    }
     if (Get-Process -Name 'Sea Power' -ErrorAction SilentlyContinue | Where-Object Path -EQ $exe) {
         throw "This lab copy is already running: $exe"
     }
@@ -62,7 +74,8 @@ try {
         SEAPOWER_LAB_MAILBOX = $mailbox
         SEAPOWER_LAB_RUN_ID = $id
         SEAPOWER_LAB_MISSION = $file.FullName
-        SEAPOWER_LAB_BRIDGE = if ($RevealAllBridge) { '1' } else { $null }
+        SEAPOWER_LAB_BRIDGE = if ($CommanderBridge -or $RevealAllBridge) { '1' } else { $null }
+        SEAPOWER_LAB_REVEAL = if ($RevealAllBridge) { '1' } else { $null }
         DOORSTOP_DISABLE = $null
     }
     $unityLog = Join-Path $run 'unity.log'
@@ -109,6 +122,7 @@ try {
         }
     } finally {
         if ($game) { $game.Dispose() }
+        if ($installation) { $installation.Dispose() }
         $lease.Dispose()
     }
 }

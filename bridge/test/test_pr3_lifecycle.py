@@ -366,7 +366,7 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
         self.assertIn('if (op == "detach") return new string[0];', api_src)
 
         # Own-unit radarsOn readback AND explicit nulling in redacted branch
-        self.assertIn('o["radarsOn"] = SeaPowerAgentBridge.Weapons.RadarsOn(u);', api_src)
+        self.assertIn('o["radarsOn"] = SeaPowerAi.Skynet.Weapons.RadarsOn(u);', api_src)
         redacted_pos = api_src.index('o["emcon"] = null;')
         self.assertIn('o["radarsOn"] = null;', api_src[redacted_pos:redacted_pos + 80])
 
@@ -374,7 +374,7 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
         radar_pos = api_src.index('else if (op == "radar")')
         radar_block = api_src[radar_pos:radar_pos + 600]
         self.assertIn("u.setEMCON(false, false);", radar_block)
-        self.assertIn("SeaPowerAgentBridge.Weapons.SyncRadarFlags(u, on);", radar_block)
+        self.assertIn("SeaPowerAi.Skynet.Weapons.SyncRadarFlags(u, on);", radar_block)
 
         # Launch resolves displayName/fileName and counts blocking PendingLaunchTasks
         self.assertIn("ResolveDeckAircraftFileName(", api_src)
@@ -383,7 +383,10 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
 
         # Extensions, Weapons, and UnitTypeGate helpers
         self.assertIn("internal static bool DetachUnitIfInFormation(", ext_src)
-        self.assertIn("internal static JObject DetachCommand(", ext_src)
+        commander = (ROOT.parent / "arena/adapter/SeaPowerAi.PlayerBridge/CommanderOperations.cs").read_text(encoding="utf-8")
+        self.assertIn('Setting("detach-formation","start")', commander)
+        self.assertIn('command["formation_roster"]=Roster(session,actor)', commander)
+        self.assertNotIn("DetachCommand(", ext_src)
         self.assertIn("internal static JToken RadarsOn(", wpn_src)
         self.assertIn("internal static void SyncRadarFlags(", wpn_src)
         self.assertIn('"detach"', gate_src)
@@ -430,7 +433,9 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
         self.assertNotIn("if (form == null || !wasFollowing) return false;", dt_block)
         self.assertIn("if (form == null) return false;", dt_block)
         self.assertIn("form.DetachUnit(u);", dt_block)
-        self.assertIn('o["inFormationAfter"] = u != null && u.Formation != null;', ext_src)
+        commander = (ROOT.parent / "arena/adapter/SeaPowerAi.PlayerBridge/CommanderOperations.cs").read_text(encoding="utf-8")
+        self.assertIn('result["inFormationAfter"]=unit.Formation!=null;', commander)
+        self.assertIn('result["followingFormationAfter"]=unit.FollowingFormation;', commander)
 
     def test_campaign_background_scene_support_invariants(self):
         camp_src = (ROOT / "src" / "Campaign.cs").read_text(encoding="utf-8")

@@ -30,7 +30,7 @@ using System.Reflection;
 using Newtonsoft.Json.Linq;
 using Noesis;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     public static class UiBridge
     {
@@ -85,7 +85,7 @@ namespace SeaPowerAgentBridge
         // Measured on build 151552: the focus properties report false while the
         // box really owns the caret, so they cannot arm the lock. Kept as a flag
         // rather than deleted so a future build can be re-tested without a patch.
-        private static bool _autoLockFromFocus;
+        private static bool _autoLockFromFocus = false;
         private static readonly List<string> _submitted = new List<string>();
 
         // The list is capped so a long session cannot grow it, but the service needs
@@ -1008,7 +1008,7 @@ namespace SeaPowerAgentBridge
             {
                 Type ty = FindType("SeaPower.InputHandler");
                 if (ty == null) return null;
-                _handler = UnityEngine.Object.FindObjectOfType(ty);
+                _handler = UnityEngine.Object.FindFirstObjectByType(ty);
             }
             catch (Exception ex)
             {
@@ -1328,7 +1328,7 @@ namespace SeaPowerAgentBridge
             UnityEngine.Object[] all;
             try
             {
-                all = UnityEngine.Object.FindObjectsOfType(typeof(NoesisView));
+                all = UnityEngine.Object.FindObjectsByType(typeof(NoesisView), UnityEngine.FindObjectsSortMode.InstanceID);
             }
             catch (Exception)
             {

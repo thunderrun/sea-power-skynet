@@ -26,7 +26,7 @@ using System.Text;
 using Noesis;
 using Newtonsoft.Json.Linq;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     /// <summary>
     /// The Inspector window. Read-only view over <see cref="InspectorBuffer"/> plus
@@ -2808,7 +2808,7 @@ namespace SeaPowerAgentBridge
         {
             Type t = FindTypeLocal("SeaPower.InputHandler");
             if (t == null) return null;
-            try { return UnityEngine.Object.FindObjectOfType(t); }
+            try { return UnityEngine.Object.FindFirstObjectByType(t); }
             catch (Exception) { return null; }
         }
 

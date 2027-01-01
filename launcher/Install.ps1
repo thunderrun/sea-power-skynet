@@ -87,8 +87,13 @@ try {
         if ($Action -ne 'install' -and !$Python -and (Test-SkyNetPath $previous.python)) { $Python = $previous.python }
     } elseif ($Action -ne 'install') { throw "No Skynet installation at $InstallRoot" }
     $game = Resolve-SeaPowerGame -GameDirectory $GameDirectory -SteamDirectory $SteamDirectory
-    if ($Action -in @('install','uninstall') -and (Get-Process -Name 'Sea Power' -ErrorAction SilentlyContinue)) {
-        throw 'Exit Sea Power and any active headless run first.'
+    if ($Action -in @('install','uninstall')) {
+        foreach ($process in (Get-Process -Name 'Sea Power' -ErrorAction SilentlyContinue)) {
+            if (!$process.Path -or $process.Path -ieq (Join-Path $game 'Sea Power.exe') -or
+                $process.Path.StartsWith("$InstallRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Exit this Sea Power installation and any lab running under this install root first.'
+            }
+        }
     }
     if ($InstallRoot.StartsWith("$game\",[StringComparison]::OrdinalIgnoreCase) -or $InstallRoot -eq $game) {
         throw 'Keep -InstallRoot outside the Steam game folder.'
@@ -97,11 +102,10 @@ try {
     if (!(Test-SkyNetPath $InstallRoot -Directory)) { throw 'Use a local installation folder without junctions.' }
     $loader = Get-SeaPowerLoader -GameDirectory $game
     Write-Host "Game: $game"
-    if ($loader.Ready) { Write-Host "Loader files found. Keel=$($loader.Keel) AnchorChain=$($loader.AnchorChain)" }
+    if ($loader.Ready) { Write-Host 'BepInEx loader files found.' }
     $interpreter = Get-SkynetPython
-    $addons = @()
-    if ($Commander) { $addons += '--commander' }
-    & $interpreter -I -B -X utf8 (Join-Path $PSScriptRoot 'setup.py') $Action $game $InstallRoot @addons
+    # -Commander remains accepted for compatibility. All installations use it.
+    & $interpreter -I -B -X utf8 (Join-Path $PSScriptRoot 'setup.py') $Action $game $InstallRoot
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($Action -in @('install','check')) {
         if (!$loader.Ready) {
@@ -109,9 +113,9 @@ try {
             Write-Host 'https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459'
         }
         if ($Action -eq 'install') {
-            if ($Commander) { Write-Host 'Commander installed. Keep any separate Workshop copy disabled.' }
+            Write-Host 'Skynet Commander installed. Keep any separate Commander Workshop copy disabled.'
             Write-Host 'Run-Duel.bat tests both sides in a separate, private copy of the game.'
-            Write-Host 'Next: enable your loader and Sea Power Agent Bridge in Mods, restart the game and run Check.bat.'
+            Write-Host 'Start Sea Power with BepInEx enabled, then run Check.bat.'
             Write-Host "MCP client settings: $InstallRoot\mcp.json or $InstallRoot\codex.toml"
             Write-Host "Agent skill: $InstallRoot\app\commander"
             Write-Host 'Optional: run Connect-Codex.bat to register this server and copy the skill to your Codex profile.'

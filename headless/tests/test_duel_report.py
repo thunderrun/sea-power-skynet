@@ -92,6 +92,28 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "clock"):
             follower.update(path)
 
+    def test_broker_audit_requires_own_feedback_and_no_crossover(self):
+        self.assertFalse(analyze(self.folder)["broker_verified"])
+        opponent = dict(self.receipt, side="opponent", results=[
+            {"op": "plan", "status": "accepted", "command_id": "OTHER"},
+            {"op": "plan", "status": "rejected"}])
+        with self.decisions.open("ab") as log:
+            log.write(lines(dict(self.decision, side="opponent"), opponent))
+        for side, key in (("player", "PRIVATE"), ("opponent", "OTHER")):
+            with self.trace[side].open("ab") as trace:
+                trace.write(lines({"event": "command_sent", "command": {"command_id": key}},
+                                  {"command_id": key, "stage": 2}, {"command_id": key, "stage": 8}))
+        traces = {}
+        report = analyze(self.folder, traces)
+        self.assertTrue(report["broker_verified"])
+        self.assertNotIn("PRIVATE", json.dumps(report))
+        self.assertIn("1/1 matched", html(report))
+        with self.trace["opponent"].open("ab") as trace:
+            trace.write(lines({"command_id": "PRIVATE", "stage": 2}))
+        report = analyze(self.folder, traces)
+        self.assertFalse(report["broker_verified"])
+        self.assertEqual(report["seats"]["player"]["broker"]["crossed"], 1)
+
     def test_report_escapes_game_and_model_text_and_does_not_award_a_timeout(self):
         report = write_report(self.folder)
         text = report.read_text("utf-8")

@@ -2,10 +2,11 @@
 import hashlib
 import unittest
 from pathlib import Path
+from zipfile import ZipFile
 
 
 PAYLOAD = Path(__file__).resolve().parents[1] / "payload"
-FILES = {"SeaPowerAgentBridge.dll", "SeaPowerAgentBridge.build", "SeaPower.Headless.dll"}
+FILES = {"SeaPower.Headless.dll"}
 
 
 class PayloadTests(unittest.TestCase):
@@ -18,15 +19,21 @@ class PayloadTests(unittest.TestCase):
         ]
         self.assertCountEqual(lines, expected)
 
-    def test_bridge_build_identity(self):
-        binary = (PAYLOAD / "SeaPowerAgentBridge.dll").read_bytes()
-        identity = (PAYLOAD / "SeaPowerAgentBridge.build").read_text("ascii").split()
-        self.assertEqual(len(identity), 3, "Expected a UTC stamp, byte count and SHA-256")
-        stamp, size, digest = identity
-        self.assertRegex(stamp, r"^\d{8}T\d{6}Z$")
-        self.assertEqual(size, str(len(binary)))
-        self.assertEqual(digest.upper(), hashlib.sha256(binary).hexdigest().upper())
-        self.assertTrue(stamp.encode("utf-16le") in binary, "Bridge lacks its declared build stamp")
+    def test_commander_build_identity(self):
+        with ZipFile(PAYLOAD.parent / "addons/SkynetCommander.zip") as archive:
+            stamp = archive.read("SkynetCommander.build").decode("ascii").strip()
+            binary = archive.read("SeaPowerAi.PlayerBridge.dll")
+            broker = archive.read("SeaPowerAi.Adapter.Core.dll")
+            self.assertRegex(stamp, r"^[0-9a-f]{24}$")
+            self.assertIn(stamp.encode("utf-16le"), binary)
+            for name in (b"CommanderMcp", b"McpHost", b"SurfaceCommandBroker", b"ApplyLocalExtension"):
+                self.assertIn(name, binary)
+            self.assertIn(b"ApplyLocalExtension", broker)
+            self.assertNotIn(b"IAnchorChainMod", binary)
+            self.assertFalse(any("SeaPowerAgentBridge" in entry for entry in archive.namelist()))
+        lab = (PAYLOAD / "SeaPower.Headless.dll").read_bytes()
+        self.assertIn("SeaPowerAi.PlayerBridge".encode("utf-16le"), lab)
+        self.assertNotIn("SeaPowerAgentBridge.dll".encode("utf-16le"), lab)
 
     def test_release_binaries(self):
         for dll in PAYLOAD.glob("*.dll"):

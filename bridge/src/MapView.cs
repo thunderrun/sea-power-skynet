@@ -15,7 +15,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using Newtonsoft.Json.Linq;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class MapView
     {
@@ -63,7 +63,7 @@ namespace SeaPowerAgentBridge
             // enabled; it is deliberately second because it also returns prefab assets.
             try
             {
-                UnityEngine.Object[] live = UnityEngine.Object.FindObjectsOfType(t);
+                UnityEngine.Object[] live = UnityEngine.Object.FindObjectsByType(t, UnityEngine.FindObjectsSortMode.InstanceID);
                 if (live != null)
                 {
                     for (int i = 0; i < live.Length; i++)
@@ -133,7 +133,7 @@ namespace SeaPowerAgentBridge
             Type nv = GameReflect.FindType(NoesisViewTypeName);
             if (nv == null) return null;
             UnityEngine.Object[] all;
-            try { all = UnityEngine.Object.FindObjectsOfType(nv); }
+            try { all = UnityEngine.Object.FindObjectsByType(nv, UnityEngine.FindObjectsSortMode.InstanceID); }
             catch (Exception) { return null; }
             if (all == null) return null;
             for (int i = 0; i < all.Length; i++)
@@ -796,7 +796,7 @@ namespace SeaPowerAgentBridge
 
             try
             {
-                UnityEngine.Object[] all = UnityEngine.Object.FindObjectsOfType(t);
+                UnityEngine.Object[] all = UnityEngine.Object.FindObjectsByType(t, UnityEngine.FindObjectsSortMode.InstanceID);
                 if (all != null)
                 {
                     for (int i = 0; i < all.Length; i++)

@@ -20,7 +20,7 @@ using System.Reflection;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class MapUnits
     {
@@ -790,7 +790,7 @@ namespace SeaPowerAgentBridge
 
             try
             {
-                UnityEngine.Object[] all = UnityEngine.Object.FindObjectsOfType(t);
+                UnityEngine.Object[] all = UnityEngine.Object.FindObjectsByType(t, UnityEngine.FindObjectsSortMode.InstanceID);
                 if (all != null)
                 {
                     for (int i = 0; i < all.Length; i++)

@@ -84,7 +84,7 @@ def guard(ticket,name,args,bridge):
         multi_unit_fanout=(
             args.get('formation') is True
             or args.get('formation_attack') is True
-            or name in {'sp_camera','sp_formation_edit'}
+            or name in {'sp_camera','sp_formation_edit','sp_commander_order'}
         )
         if multi_unit_fanout:
             required='world'

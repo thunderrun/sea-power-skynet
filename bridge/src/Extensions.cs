@@ -17,7 +17,7 @@ using SeapowerUI.ViewModels;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class Extensions
     {
@@ -1995,7 +1995,7 @@ namespace SeaPowerAgentBridge
             if (hasTarget)
             {
                 int targetId = ReqInt(req, "ecm", "target");
-                targetObj = Api.FindKnownUnit(targetId);
+                targetObj = Api.FindOrderTarget(targetId);
                 geoPos = targetObj._geoPosition;
                 o["targetId"] = targetId;
             }
@@ -2649,7 +2649,7 @@ namespace SeaPowerAgentBridge
                     throw new ApiException(400, "out_of_range",
                         opName + ": 'track_id' must be a positive integer", false);
                 vehicle = FindPlayerTrackVehicle(trackId, u);
-                if (vehicle == null)
+                if (vehicle == null || (!Api.IntelRevealEnabled() && !CommanderMcp.Current().Reports(vehicle)))
                     throw new ApiException(404, "track_not_found",
                         "track not found on player plotting table: " + trackId, false);
                 target = VehicleTargetObject(vehicle);
@@ -2661,7 +2661,7 @@ namespace SeaPowerAgentBridge
             }
 
             int targetId = ReqInt(req, opName, "target");
-            target = Api.FindKnownUnit(targetId);
+            target = Api.FindOrderTarget(targetId);
             vehicle = FindPlayerVehicleForObject(target, u);
             trackId = vehicle != null ? vehicle.Id : -1;
             resolvedByTarget = true;
@@ -2903,31 +2903,6 @@ namespace SeaPowerAgentBridge
             }
             catch (Exception) { }
             return false;
-        }
-
-        internal static JObject DetachCommand(ObjectBase u)
-        {
-            RequireMain("detach");
-            UnitFormation form = u != null ? u.Formation : null;
-            bool wasInFormation = form != null;
-            bool wasFollowing = u != null && u.FollowingFormation;
-            bool wasWingman = u != null && u.IsFormationWingman;
-            string formationName = form != null ? form.Name : null;
-
-            bool detached = DetachUnitIfInFormation(u);
-
-            JObject o = new JObject();
-            o["id"] = u != null ? u.UniqueID : -1;
-            o["action"] = "detach";
-            o["wasInFormation"] = wasInFormation;
-            o["wasFollowingFormation"] = wasFollowing;
-            o["wasWingman"] = wasWingman;
-            o["detached"] = detached;
-            o["followingFormationAfter"] = u != null && u.FollowingFormation;
-            o["inFormationAfter"] = u != null && u.Formation != null;
-            o["formationName"] = Tok(formationName);
-            o["executed"] = true;
-            return o;
         }
 
         internal static JObject EngageCommand(ObjectBase u, JObject req)

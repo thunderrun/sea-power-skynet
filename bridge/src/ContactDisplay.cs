@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 using SeaPower;
 using ObjectType = SeaPower.ObjectBase.ObjectType;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class ContactDisplay
     {

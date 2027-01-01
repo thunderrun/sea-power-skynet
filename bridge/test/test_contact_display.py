@@ -41,7 +41,7 @@ using System;
 using System.Collections.Generic;
 using SeaPower;
 using Newtonsoft.Json.Linq;
-using SeaPowerAgentBridge;
+using SeaPowerAi.Skynet;
 namespace Newtonsoft.Json.Linq {
     class JValue { public static object CreateNull() { return null; } }
     class JObject : Dictionary<string,object> {

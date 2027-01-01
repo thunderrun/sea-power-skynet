@@ -84,7 +84,7 @@ namespace SeapowerUI.ViewModels {
         static bool IsUnavailableOnDate(IniHandler state, string id, DateTime time) { return Busy; }
     }
 }
-namespace SeaPowerAgentBridge {
+namespace SeaPowerAi.Skynet {
     class ApiException : Exception {
         public ApiException(int code, string tag, string message, bool retry) : base(tag) {}
     }

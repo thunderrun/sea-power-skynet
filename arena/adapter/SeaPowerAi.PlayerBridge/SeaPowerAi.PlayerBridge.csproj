@@ -1,10 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
+    <!-- The MCP compatibility services predate nullable reference types. -->
+    <Nullable>annotations</Nullable>
+    <SkynetStamp Condition="'$(SkynetStamp)' == ''">development</SkynetStamp>
     <GameDir Condition="'$(GameDir)' == ''">$(SEA_POWER_GAME_DIR)</GameDir>
     <BepInExDir Condition="'$(BepInExDir)' == ''">../../.tools/bepinex-5.4.23.6/BepInEx/core</BepInExDir>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../bridge/src/*.cs" Link="Skynet/%(Filename)%(Extension)" />
+    <Reference Include="netstandard"><HintPath>$(GameDir)/Sea Power_Data/Managed/netstandard.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ScreenCaptureModule"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.ScreenCaptureModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Mathematics"><HintPath>$(GameDir)/Sea Power_Data/Managed/Unity.Mathematics.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ParadoxNotion"><HintPath>$(GameDir)/Sea Power_Data/Managed/ParadoxNotion.dll</HintPath><Private>false</Private></Reference>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="All" />
     <ProjectReference Include="../SeaPowerAi.Adapter.Core/SeaPowerAi.Adapter.Core.csproj" />
     <Reference Include="BepInEx"><HintPath>$(BepInExDir)/BepInEx.dll</HintPath><Private>false</Private></Reference>
@@ -35,6 +44,7 @@
       <_ReleaseSource>namespace SeaPowerAi.PlayerBridge%3B
 internal static class CommanderRelease
 {
+    internal const string SkynetStamp = "$(SkynetStamp)"%3B
     internal const string Version = "$(CommanderVersion)"%3B
     internal const string MenuVersion = "$(_MenuVersion)"%3B
 }</_ReleaseSource>

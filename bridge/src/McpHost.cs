@@ -1,13 +1,4 @@
-// Sea Power Agent Bridge - entry point + main-thread dispatcher.
-// Compiled with C# 5 (framework csc.exe). No string interpolation, no ?., no nameof.
-//
-// REBUILT: a patch script destroyed this file (PowerShell does not treat \" as an escape,
-// so the replacement string was cut short and the file was rewritten with the script's own
-// error line). It is reconstructed against the surface the rest of the mod calls, and the
-// compiler plus the static/dynamic gates are the proof that the surface is right. Lesson
-// recorded in docs/HARNESS_COMMS.md: C# edits go through a Python script with explicit
-// occurrence counts, never through an inline PowerShell string.
-//
+// Skynet MCP transport and Unity main-thread queue. Attached only by Commander.
 // The two rules this file exists to enforce, in order:
 //
 //   1. Unity and Noesis APIs may only be touched on the main thread. The first live
@@ -25,32 +16,11 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Text;
 using System.Threading;
-using AnchorChain;
 using UnityEngine;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
-    [ACPlugin("dsh.spmcp.bridge", "Sea Power Agent Bridge", "0.1.0", new string[0], new string[0])]
-    public class BridgePlugin : IAnchorChainMod
-    {
-        public void TriggerEntryPoint()
-        {
-            Core.Log("TriggerEntryPoint()");
-            try
-            {
-                GameObject go = new GameObject("SPMCP_Bridge");
-                UnityEngine.Object.DontDestroyOnLoad(go);
-                go.hideFlags = HideFlags.HideAndDontSave;
-                go.AddComponent<BridgeBehaviour>();
-            }
-            catch (Exception ex)
-            {
-                Core.Log("FATAL TriggerEntryPoint: " + ex);
-            }
-        }
-    }
-
-    public class BridgeBehaviour : MonoBehaviour
+    public class McpHost : MonoBehaviour
     {
         // Kept false until the socket is actually bound. A previous game process can
         // still hold the port for several seconds after a restart, and a single failed
@@ -77,12 +47,12 @@ namespace SeaPowerAgentBridge
                     + "@" + DateTime.Now.ToString("HH:mm:ss.fff");
             }
             catch (Exception) { }
-            Core.Log("BridgeBehaviour.Awake (main thread " + Core.MainThreadId + ")");
+            Core.Log("McpHost.Awake (main thread " + Core.MainThreadId + ")");
             // Main thread: the one place these Unity properties may be read for /ping.
             try
             {
                 Core.UnityVersion = UnityEngine.Application.unityVersion;
-                Core.SceneName = UnityEngine.Application.loadedLevelName;
+                Core.SceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
             }
             catch (Exception) { }
         }
@@ -162,6 +132,8 @@ namespace SeaPowerAgentBridge
 
         void Update()
         {
+            try { CommanderMcp.Tick(); }
+            catch (Exception e) { Core.Log("Commander poll: " + e.Message); }
             Core.Pump(6);
             TryStart();
 
@@ -196,7 +168,7 @@ namespace SeaPowerAgentBridge
                 // Cheap main-thread refresh so /ping can answer from memory only.
                 try
                 {
-                    Core.SceneName = UnityEngine.Application.loadedLevelName;
+                    Core.SceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
                     Core.InGame = global::SeaPower.GameMain.Instance != null;
                 }
                 catch (Exception) { }
@@ -210,7 +182,7 @@ namespace SeaPowerAgentBridge
 
         void OnDestroy()
         {
-            Core.Log("BridgeBehaviour.OnDestroy");
+            Core.Log("McpHost.OnDestroy");
             try { CommsBridge.Stop(); }
             catch (Exception) { }
             Core.Shutdown();
@@ -307,27 +279,9 @@ namespace SeaPowerAgentBridge
             }
         }
 
-        public static string ModDir()
-        {
-            try
-            {
-                // Keel and AnchorChain load the assembly from its mod folder, which can be
-                // under StreamingAssets or the Steam Workshop library.
-                string asm = typeof(Core).Assembly.Location;
-                if (!string.IsNullOrEmpty(asm)) return Path.GetDirectoryName(asm);
-            }
-            catch (Exception) { }
-            try
-            {
-                return Path.Combine(Application.dataPath, "StreamingAssets", "dsh-spmcp");
-            }
-            catch (Exception) { }
-            // Never null: every caller does Path.Combine(ModDir(), ...) and a null here used
-            // to turn a read-only route into a 500 with no hint of the real cause.
-            try { return System.Environment.CurrentDirectory; }
-            catch (Exception) { }
-            return ".";
-        }
+        // Captured once on the Unity thread. Worker requests never access Application.
+        internal static string Assets = ".";
+        public static string ModDir() { return Assets; }
 
         public static void Log(string msg)
         {

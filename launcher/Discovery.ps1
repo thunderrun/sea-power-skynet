@@ -145,6 +145,7 @@ function Get-SeaPowerLoader {
         Keel = $keel
         AnchorChain = $anchor
         BepInEx = $core
-        Ready = $core -and ($keel -or $anchor)
+        # Commander is a BepInEx plugin. Keel can install the loader for the user.
+        Ready = $core
     }
 }

@@ -32,7 +32,7 @@ using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
 using SeaPower;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     internal static class MapPlot
     {

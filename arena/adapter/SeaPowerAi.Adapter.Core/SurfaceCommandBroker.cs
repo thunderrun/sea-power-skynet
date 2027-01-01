@@ -345,13 +345,27 @@ public sealed class SurfaceCommandBroker
         }
     }
 
-    public bool ApplyNext(long nowMs,bool rateAllowed=true)
+    public bool ApplyNext(long nowMs,bool rateAllowed=true)=>ApplyNextCore(nowMs,rateAllowed,null,null);
+
+    // Skynet has some game operations outside Commander's wire vocabulary. They
+    // still pass Submit, the retained actor profile, expiry, the native session
+    // boundary, queue ownership and feedback. Only the local game-thread caller
+    // can supply an implementation, bound to a single freshly queued command ID.
+    // Receiving a setting name over the network can never register a callback.
+    public bool ApplyLocalExtension(long nowMs,bool rateAllowed,string commandId,Func<bool> execute)
+    {
+        if (string.IsNullOrEmpty(commandId) || execute==null) throw new ArgumentException("invalid_local_extension");
+        return ApplyNextCore(nowMs,rateAllowed,commandId,execute);
+    }
+
+    private bool ApplyNextCore(long nowMs,bool rateAllowed,string? localId,Func<bool>? localAction)
     {
         Thread(ref mainThread);Entry entry;Retained current;string? rejection;
         lock (gate)
         {
             // Reserve reliable feedback capacity BEFORE a native mutation, never drop an outcome.
             if (applying || pending.Count==0 || feedback.Count==ContractValidation.MaximumCommandQueue || latest==null) return false;
+            if (localId!=null && pending.Peek().Command.CommandId!=localId) return false;
             applying=true;entry=pending.Dequeue();current=latest;
             rejection=stopping ? "stopped_before_native_admission" : !rateAllowed ? "unsupported_time_compression" :
                 ContractValidation.Command(entry.Command,Context(entry.Command,current,entry.CapturedWall,nowMs));
@@ -364,6 +378,16 @@ public sealed class SurfaceCommandBroker
             if (rejection==null && playerControl!=null && playerControl.IsBlocked(command)) rejection="player_controlled";
             if (rejection==null && !native.CheckCommandBoundary(command,out simulation,out string boundaryReason)) rejection=boundaryReason;
             if (rejection!=null) result=Outcome(command,FeedbackStage.Rejected,rejection,simulation);
+            else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="skynet-extension")
+            {
+                if (localId!=command.CommandId || localAction==null)
+                    result=Outcome(command,FeedbackStage.Rejected,"local_operation_unavailable",simulation);
+                else
+                {
+                    bool ok=localAction();
+                    result=OrderOutcome(command,ok,ok?"skynet_operation_returned_check_observation":"skynet_operation_declined",simulation);
+                }
+            }
             else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire")
             {
                 bool ok=native.TryCeaseFire(command,out string reason);

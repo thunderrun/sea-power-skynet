@@ -16,8 +16,9 @@ from urllib.request import ProxyHandler, build_opener
 from uuid import uuid4
 
 SOURCE = Path(__file__).resolve().parents[1]
-VERSION = "1.1.0"
-PAYLOAD = ("SeaPowerAgentBridge.dll", "SeaPowerAgentBridge.build", "SeaPower.Headless.dll")
+VERSION = "2.0.0"
+PAYLOAD = ("SeaPower.Headless.dll",)
+LEGACY = ("mod/SeaPowerAgentBridge.dll", "mod/SeaPowerAgentBridge.build", "mod/_info.ini")
 PERSONAL = ("setting.ini", "persona.md", "language_cn/", "language_en/", "portrait/")
 
 
@@ -51,7 +52,8 @@ def verify_mcp(script):
         raise RuntimeError(f"MCP startup failed. {proc.stderr[-800:]}")
     replies = {item.get("id"): item for item in map(json.loads, proc.stdout.splitlines())}
     tools = replies.get(2, {}).get("result", {}).get("tools", [])
-    if "result" not in replies.get(1, {}) or not any(t["name"] == "sp_ping" for t in tools):
+    required = {"sp_ping", "sp_commander_snapshot", "sp_commander_order", "sp_commander_feedback"}
+    if "result" not in replies.get(1, {}) or not required <= {t["name"] for t in tools}:
         raise RuntimeError("MCP initialization or tool discovery failed")
     print(f"MCP OK. Server initialized and listed {len(tools)} tools.")
 
@@ -118,14 +120,14 @@ def build_stage(temp, game, mod):
     validate_payload(SOURCE / "payload")
     revision = SOURCE / "REVISION"
     ref = revision.read_text("ascii").strip() if revision.exists() else "skynet-v" + VERSION
-    stage_mod(temp / "mod", game, SOURCE / "payload", VERSION, ref)
+    stage_mod(temp / "mod", VERSION, ref)
     app = temp / "local/app"
     for pattern in ("payload/SHA256SUMS", *("payload/" + f for f in PAYLOAD),
                     "headless/*.ps1", "headless/*.py", "headless/README.md", "headless/DUELS.md",
                     "commander/*.md", "commander/references/*.md", "commander/scripts/*.py",
                     "launcher/*.ps1", "launcher/setup.py", "launcher/arena_component.py",
                     "addons/SkynetCommander.zip", "addons/SkynetCommander.sha256", "arena/LICENSE", "arena/README.md",
-                    "arena/docs/*.md", "arena/docs/*.json", "arena/workshop/NOTICE.txt", "arena/adapter/README.md",
+                    "arena/SKYNET_MCP.md", "arena/docs/*.md", "arena/docs/*.json", "arena/workshop/NOTICE.txt", "arena/adapter/README.md",
                     "arena/scenarios/*.ini", "arena/scenarios/README.md", "arena/companion/web/public/fonts/ntds/*.txt",
                     "Run-Duel.bat", "Check.bat", "Uninstall.bat",
                     "Setup-Headless.bat", "Connect-Codex.bat", "README*.md", "CREDITS.md",
@@ -151,6 +153,13 @@ def location(roots, key):
 
 def retire(roots, key, meta, swap):
     path = location(roots, key)
+    if key in LEGACY and meta.get("disabled"):
+        saved = meta.get("original")
+        if not path.exists() and saved:
+            if not saved.startswith("backups/"):
+                raise ValueError("Invalid backup reference")
+            swap(path, safe_path(roots["local"], saved), key)
+        return
     if not path.is_file():
         return
     if digest(path) != meta["sha256"]:
@@ -162,27 +171,41 @@ def retire(roots, key, meta, swap):
     swap(path, safe_path(roots["local"], original) if original else None, key)
 
 
-def install(game, roots, receipt, old, commander=False):
+def install(game, roots, receipt, old, commander=True):
     home, mod = roots["local"], roots["mod"]
     previous = any(k.startswith("arena/") for k in old)
-    commander = commander or previous
-    state = {"version": VERSION, "gameDirectory": str(game), "python": sys.executable,
+    state = {"version": VERSION, "engine": "commander", "gameDirectory": str(game), "python": sys.executable,
              "root": str(home / "app"), "files": {}}
     with tempfile.TemporaryDirectory(prefix="skynet-") as tmp, transaction(home) as swap:
         temp = Path(tmp)
         build_stage(temp, game, mod)
-        if commander:
-            sys.path.insert(0, str(SOURCE / "launcher"))
-            from arena_component import stage_component
-            dest = roots["arena"]
-            if dest.exists() and not previous and any(dest.iterdir()):
-                raise ValueError(f"Commander folder already exists and is not managed by Skynet: {dest}")
-            for dll in (game / "BepInEx/plugins").rglob("SeaPowerAi.PlayerBridge.dll"):
-                if dll.parent != dest:
-                    raise ValueError(f"Commander is already installed under {dll.parent}. Use one copy.")
-            stage_component(temp / "arena", game, safe_path(home, "runtime"))
+        sys.path.insert(0, str(SOURCE / "launcher"))
+        from arena_component import stage_component
+        dest = roots["arena"]
+        if dest.exists() and not previous and any(dest.iterdir()):
+            raise ValueError(f"Commander folder already exists and is not managed by Skynet: {dest}")
+        for dll in (game / "BepInEx/plugins").rglob("SeaPowerAi.PlayerBridge.dll"):
+            if dll.parent != dest:
+                raise ValueError(f"Commander is already installed under {dll.parent}. Use one copy.")
+        stage_component(temp / "arena", game, safe_path(home, "runtime"))
         staged = {p.relative_to(temp).as_posix(): p for p in sorted(temp.rglob("*")) if p.is_file()}
-        for key in old.keys() - staged.keys():
+        # A v1 upgrade must keep even a *pre-install* copy of the old DLL out
+        # of the loader's path. Restore originals only on an explicit uninstall.
+        for key in LEGACY:
+            path = location(roots, key)
+            prior = old.get(key)
+            if key.endswith("_info.ini") and not prior and path.is_file() and b"Sea Power Agent Bridge" not in path.read_bytes():
+                continue
+            if not path.is_file() and not prior:
+                continue
+            original = prior.get("original") if prior else None
+            if path.is_file():
+                managed = prior and prior.get("sha256") == digest(path)
+                saved = swap(path, None, key)
+                if not managed:
+                    original = saved
+            state["files"][key] = {"disabled": True, "original": original}
+        for key in old.keys() - staged.keys() - set(LEGACY):
             retire(roots, key, old[key], swap)
         for key, src in staged.items():
             path = location(roots, key)
@@ -204,9 +227,8 @@ def install(game, roots, receipt, old, commander=False):
         manifest.write_text(json.dumps(state, ensure_ascii=False, indent=2), "utf-8")
         swap(receipt, manifest, "install.json")
     print(f"Installed Skynet {VERSION} in {home}")
-    print(f"Bridge: {mod}")
-    if commander:
-        print(f"Commander: {roots['arena']}")
+    print(f"MCP client: {mod}")
+    print(f"Commander: {roots['arena']}")
 
 
 def uninstall(roots, receipt, files):
@@ -261,28 +283,30 @@ def connect_codex(home, mod):
     print("Codex MCP entry verified. Restart Codex to load the server and skill.")
 
 
-def check(home, mod):
+def check(home, mod, engine):
     validate_payload(home / "app/payload")
-    for name in PAYLOAD[:2]:
-        if digest(mod / name) != digest(home / "app/payload" / name):
-            raise ValueError(f"Unexpected installed {name}. Run Install.bat again.")
+    if (mod / "SeaPowerAgentBridge.dll").exists():
+        raise ValueError("Legacy game bridge present. Reinstall Skynet to back it up and disable it.")
     verify_mcp(mod / "mcp_server.py")
     try:
         with build_opener(ProxyHandler({})).open("http://127.0.0.1:19080/ping", timeout=3) as response:
             result = json.load(response)
     except (URLError, TimeoutError):
-        print("Game bridge offline. Start the game with the mod enabled to check the live connection.")
+        print("Commander offline. Start Sea Power with BepInEx enabled to check the live connection.")
         return 2
-    build = result.get("data", {}).get("build", {})
-    stamp = (mod / PAYLOAD[1]).read_text("ascii").split()[0]
-    if (not result.get("ok") or build.get("staleDll") is not False or
+    data = result.get("data", {})
+    build = data.get("build", {})
+    stamp = (engine / "SkynetCommander.build").read_text("ascii").strip()
+    if (not result.get("ok") or data.get("engine") != "commander" or
+            data.get("assembly") != "SeaPowerAi.PlayerBridge" or
+            data.get("broker") != "SeaPowerAi.Adapter.Core.SurfaceCommandBroker" or build.get("staleDll") is not False or
             build.get("stamp") != stamp or build.get("onDiskStamp") != stamp):
-        raise ValueError("Live bridge build differs from the installed build. Check Mods and restart.")
-    print(f"Live game bridge OK. Build {stamp}.")
+        raise ValueError("Unexpected Commander engine or build. Check for duplicate plugins and restart Sea Power.")
+    print(f"Live Commander SurfaceCommandBroker OK. Build {stamp}.")
     return 0
 
 
-def main(action, game, home, commander=False):
+def main(action, game, home, commander=True):
     if sys.version_info < (3, 11):
         raise ValueError("Python 3.11 or newer required.")
     mod = safe_path(game, "Sea Power_Data/StreamingAssets/dsh-spmcp")
@@ -302,9 +326,10 @@ def main(action, game, home, commander=False):
         for key, meta in managed.items():
             if digest(location(roots, key)) != meta["sha256"]:
                 raise ValueError(f"Commander file changed: {key}")
-        if managed:
-            print(f"Commander OK. Verified {len(managed)} files.")
-        return check(home, mod)
+        if state.get("engine") != "commander" or "arena/SeaPowerAi.PlayerBridge.dll" not in managed:
+            raise ValueError("Skynet needs Commander. Run Install.bat again.")
+        print(f"Commander OK. Verified {len(managed)} files.")
+        return check(home, mod, roots["arena"])
     elif action == "connect":
         connect_codex(home, mod)
     else:
@@ -313,7 +338,7 @@ def main(action, game, home, commander=False):
 
 if __name__ == "__main__":
     try:
-        sys.exit(main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), "--commander" in sys.argv[4:]))
+        sys.exit(main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])))
     except Exception as error:
         print(f"Skynet failed: {error}", file=sys.stderr)
         sys.exit(1)

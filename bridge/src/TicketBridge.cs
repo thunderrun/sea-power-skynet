@@ -3,7 +3,7 @@ using System.IO;
 using System.Text;
 using Newtonsoft.Json.Linq;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     // Files are owned by the per-game DSH worker runtime. No Unity objects are read here.
     public static class TicketBridge

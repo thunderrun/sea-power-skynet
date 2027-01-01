@@ -29,6 +29,7 @@ public sealed class ScenarioController : BaseUnityPlugin
     private int stepSpeed, speedRestores;
     private int? seed;
     private bool bridgeEnabled;
+    private bool campaignMode;
     private readonly HashSet<Guid> handled = new HashSet<Guid>();
 
     private void Awake()
@@ -40,6 +41,9 @@ public sealed class ScenarioController : BaseUnityPlugin
                 throw new InvalidOperationException("Expected the isolated batch-mode game copy.");
 
             bridgeEnabled = System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_BRIDGE") == "1";
+            campaignMode = bridgeEnabled && System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_REVEAL") == "1";
+            if (bridgeEnabled && System.Environment.GetEnvironmentVariable("SKYNET_ARENA") == "1")
+                throw new InvalidOperationException("MCP is unavailable during a duel.");
             runId = System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_RUN_ID");
             if (!Guid.TryParseExact(runId, "N", out _))
                 throw new InvalidDataException("Expected a unique run ID.");
@@ -112,14 +116,15 @@ public sealed class ScenarioController : BaseUnityPlugin
         switch ((string)request["op"])
         {
             case "bridge":
-                if (phase != "menu") throw new InvalidOperationException("A scenario owns this session.");
+                if (!bridgeEnabled || stepId != null || (campaignMode ? phase != "menu" : phase != "mission" || !WorldReady()))
+                    throw new InvalidOperationException("Commander needs an idle mission or a campaign session.");
                 Reply(id, LabBridge.Route(request));
                 break;
             case "status":
                 Reply(id, Status());
                 break;
             case "load":
-                if (bridgeEnabled) throw new InvalidOperationException("Use a separate session for campaign mode.");
+                if (campaignMode) throw new InvalidOperationException("Use a separate session for campaign mode.");
                 if (phase != "menu") throw new InvalidOperationException("Start a fresh process for each scenario.");
                 if (request["seed"] != null && request["seed"].Type != JTokenType.Integer)
                     throw new InvalidDataException("Expected an integer seed.");
@@ -315,11 +320,11 @@ public sealed class ScenarioController : BaseUnityPlugin
     private object Status()
     {
         string scene = SceneManager.GetActiveScene().name;
-        bool ready = (bridgeEnabled || phase == "mission") && WorldReady();
-        bool campaignReady = bridgeEnabled && scene == "background" && MenuReady();
+        bool ready = (campaignMode || phase == "mission") && WorldReady();
+        bool campaignReady = campaignMode && scene == "background" && MenuReady();
         string reportedPhase = phase;
         string missionFile = mission;
-        if (bridgeEnabled)
+        if (campaignMode)
         {
             // The campaign bridge drives its own scene changes outside AdvanceLoad.
             reportedPhase = ready ? "mission" : scene == "linear-campaign" ? "campaign" :

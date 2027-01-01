@@ -29,7 +29,7 @@ using System.IO;
 using Noesis;
 using Newtonsoft.Json.Linq;
 
-namespace SeaPowerAgentBridge
+namespace SeaPowerAi.Skynet
 {
     public static class CommsWindow
     {
@@ -416,7 +416,10 @@ namespace SeaPowerAgentBridge
                 string file = System.IO.Path.Combine(Core.ModDir(), "portrait", name + ".png");
                 if (!File.Exists(file)) return;
                 _portraitTexture = new UnityEngine.Texture2D(2, 2, UnityEngine.TextureFormat.RGBA32, false);
-                if (!UnityEngine.ImageConversion.LoadImage(_portraitTexture, File.ReadAllBytes(file), true)) return;
+                // Bind Unity's byte[] overload explicitly. Its other overload uses a runtime-only Span.
+                var load = typeof(UnityEngine.ImageConversion).GetMethod("LoadImage",
+                    new[] { typeof(UnityEngine.Texture2D), typeof(byte[]), typeof(bool) });
+                if (load == null || !(bool)load.Invoke(null, new object[] { _portraitTexture, File.ReadAllBytes(file), true })) return;
                 _portraitImage.Source = new TextureSource(_portraitTexture);
                 _portraitFrame.Child = _portraitImage;
             }

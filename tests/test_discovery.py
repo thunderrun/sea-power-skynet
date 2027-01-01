@@ -159,7 +159,7 @@ class DiscoveryTests(unittest.TestCase):
             dict(Keel=False, AnchorChain=True, BepInEx=True, Ready=True),
             dict(Keel=True, AnchorChain=False, BepInEx=True, Ready=True),
             dict(Keel=True, AnchorChain=False, BepInEx=False, Ready=False),
-            dict(Keel=False, AnchorChain=False, BepInEx=True, Ready=False),
+            dict(Keel=False, AnchorChain=False, BepInEx=True, Ready=True),
         ])
 
 

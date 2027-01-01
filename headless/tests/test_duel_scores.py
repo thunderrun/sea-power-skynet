@@ -16,7 +16,7 @@ class ScoreTests(unittest.TestCase):
         self.lab = Path(temp.name).resolve()
 
     def trial(self, *, swap=False, seed=1982, expected="player", result="Victory",
-              state="mission_result", confirmed=True, clock=True, build="a", model=ORCHESTRATOR):
+              state="mission_result", confirmed=True, clock=True, broker=True, build="a", model=ORCHESTRATOR):
         folder = self.lab / "runs" / uuid.uuid4().hex
         folder.mkdir(parents=True)
         seat = {"received": 2, "model_confirmed": True, "statuses": {"accepted": 1}, "submitted_orders": 1}
@@ -29,6 +29,7 @@ class ScoreTests(unittest.TestCase):
                 "seats": {"player": team if swap else single, "opponent": single if swap else team}}
         (folder / "duel.json").write_text(json.dumps(data))
         data["clock_verified"] = clock
+        data["broker_verified"] = broker
         for record in data["seats"].values():
             record.update(trace={"losses": []}, median_response_s=2)
         (folder / "debrief.json").write_text(json.dumps(data))
@@ -40,13 +41,14 @@ class ScoreTests(unittest.TestCase):
         self.trial(expected="opponent", result="Victory")
         self.trial(confirmed=False)
         self.trial(clock=False)
+        self.trial(broker=False)
         self.trial(model="gemini-pro-orchestrator")
         self.trial(state="running")
         self.trial(state="scripted_verified")
         self.trial().joinpath("debrief.json").unlink()
         board = scoreboard(self.lab)
         self.assertEqual(board["wins"]["live"], {})
-        self.assertEqual(board["counts"], {"time_limit": 1, "interrupted": 1, "unverified": 5, "unfinished": 2})
+        self.assertEqual(board["counts"], {"time_limit": 1, "interrupted": 1, "unverified": 6, "unfinished": 2})
         self.assertEqual(board["matched_blocks"], [])
 
     def test_winner_changes_model_when_roles_swapped(self):

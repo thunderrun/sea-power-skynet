@@ -1,8 +1,8 @@
-"""Create a deployment ZIP from source allowlists."""
-import argparse,hashlib,json,posixpath,re,shutil,subprocess,tempfile,zipfile
-from pathlib import Path,PurePosixPath
+"""Stage Skynet MCP client assets for the Commander installer."""
+import hashlib,json,posixpath,re,shutil
+from pathlib import Path
 
-def stage_mod(mod,game,payload,version,commit):
+def stage_mod(mod,version,commit):
  """Populate a new directory using the same allowlist for both installers."""
  root=Path(__file__).resolve().parent
  mod.mkdir()
@@ -33,9 +33,8 @@ def stage_mod(mod,game,payload,version,commit):
  for source,dest in mapping.items():
   path=mod/dest;path.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(root/source,path)
  for source,dest in [('deployment/launch_mcp.py','mcp_server.py'),('deployment/launch_tickets.py','ticket_scheduler.py'),
-     (payload/'SeaPowerAgentBridge.dll','SeaPowerAgentBridge.dll'),(payload/'SeaPowerAgentBridge.build','SeaPowerAgentBridge.build'),('_info.ini','_info.ini'),('LICENSE','LICENSE'),('persona.md','persona.md')]:
+     ('LICENSE','LICENSE'),('persona.md','persona.md')]:
   shutil.copyfile(root/source,mod/dest)
- shutil.copyfile(game/'Sea Power_Data/Managed/Newtonsoft.Json.dll',mod/'Newtonsoft.Json.dll')
  for folder in ('portrait','language_cn','language_en'):
   shutil.copytree(root/'deployment/assets'/folder,mod/folder)
  for source,dest in harness.items():
@@ -50,31 +49,8 @@ def stage_mod(mod,game,payload,version,commit):
  (mod/'comms').mkdir()
  (mod/'setting.ini').write_text('[AgentInspector]\nToggleKey=N\nLanguage=\nShotSaveFull=false\n\n[MCP]\nCompactReplies=false\n\n[Tickets]\nMainAgentOnly=false\n',encoding='utf-8')
  digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
- (mod/'deploy_sha.txt').write_text(digest(mod/'SeaPowerAgentBridge.dll').upper(),encoding='ascii')
  files={p.relative_to(mod).as_posix():digest(p) for p in sorted(mod.rglob('*')) if p.is_file()}
  assert not any('anchorchain' in n.lower() or '__pycache__' in n or n.startswith('comms/') for n in files)
  assert not any(n.endswith(('.log','.jsonl','.token','.pyc')) for n in files)
- manifest={'version':version,'tag':'v'+version,'sourceCommit':commit,'build':(mod/'SeaPowerAgentBridge.build').read_text().strip(),'files':files}
+ manifest={'version':version,'tag':'v'+version,'sourceCommit':commit,'engine':'commander','files':files}
  (mod/'release-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
-
-def package(output,version):
- root=Path(__file__).resolve().parent
- output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
- game=root.parents[1]
- commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
- with tempfile.TemporaryDirectory(prefix='sp-release-') as temp:
-  mod=Path(temp)/'dsh-spmcp'
-  stage_mod(mod,game,root/'build',version,commit)
-  files=json.loads((mod/'release-manifest.json').read_text(encoding='utf-8'))['files']
-  digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
-  archive=output/('dsh-spmcp-v'+version+'.zip')
-  if archive.exists():raise FileExistsError(archive)
-  with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
-   z.writestr('dsh-spmcp/comms/','')
-   for p in sorted(mod.rglob('*')):
-    if p.is_file():z.write(p,'dsh-spmcp/'+p.relative_to(mod).as_posix())
-  checksum=archive.with_suffix('.zip.sha256');checksum.write_text(digest(archive)+'  '+archive.name+'\n',encoding='ascii')
-  print(json.dumps({'archive':str(archive),'sha256':digest(archive),'files':len(files)+1,'sourceCommit':commit}))
-
-if __name__=='__main__':
- parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',default='dist');parser.add_argument('--version',default='1.0.0');a=parser.parse_args();package(a.output,a.version)
