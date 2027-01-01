@@ -1,0 +1,51 @@
+{
+  "name": "sea-power-companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "dev:setup": "python3 workshop/development.py setup",
+    "dev:sync": "python3 workshop/development.py sync",
+    "dev:deploy": "python3 workshop/development.py deploy",
+    "dev:game": "python3 workshop/development.py game",
+    "desktop:install": "node --experimental-strip-types companion/host/setup-desktop.ts",
+    "copilot:login": "node --experimental-strip-types companion/host/login.ts",
+    "copilot:probe": "node --experimental-strip-types companion/host/probe.ts",
+    "build": "tsc --noEmit && vite build",
+    "build:dev": "tsc --noEmit && vite build --mode development",
+    "playground:curves": "dotnet run --project tools/shot-playground/curves -c Release -- tools/shot-playground/public/curves.json",
+    "playground:models": "node tools/shot-playground/models.mjs",
+    "playground:build": "npm run playground:curves && tsc --noEmit -p tools/shot-playground && vite build --config tools/shot-playground/vite.config.ts",
+    "playground": "npm run playground:build && node --experimental-strip-types tools/shot-playground/serve.ts",
+    "start": "npm run build:dev && python3 workshop/development.py host",
+    "test": "node --experimental-strip-types --test companion/tests/*.test.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-codemode": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "@hugeicons/core-free-icons": "^4.4.0",
+    "@hugeicons/solid-js": "^1.0.0",
+    "@lobehub/icons-static-svg": "^1.106.0",
+    "fflate": "^0.8.2",
+    "maplibre-gl": "^5.0.0",
+    "solid-js": "^1.9.9"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/three": "^0.187.0",
+    "esbuild": "0.28.2",
+    "three": "^0.187.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vite-plugin-solid": "^2.11.0"
+  },
+  "optionalDependencies": {
+    "@primno/dpapi": "2.0.1"
+  }
+}

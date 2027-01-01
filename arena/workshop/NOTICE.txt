@@ -1,0 +1,47 @@
+Sea Power Commander is an unofficial community mod for recreational use.
+It is not affiliated with Triassic Games, MicroProse, Keel or the model providers.
+Keel is a required Workshop item, distributed separately by its authors.
+
+NTDS Icons by Peter Ellis Jones: see app/dist/companion/fonts/ntds/OFL.txt.
+Archivo Narrow, IBM Plex Mono, IBM Plex Sans, and Share Tech Mono:
+see the SIL Open Font License notices in app/dist/companion/fonts/coldwar/.
+Chart polygons are simplified from Natural Earth public domain data.
+Web dependency notices: app/dist/companion/THIRD-PARTY-NOTICES.md.
+The unmodified Windows Node.js runtime and its notices are in runtime/.
+Bundled host dependency licenses and notices: app/HOST-LICENSES.txt.
+
+Additional MIT notices for components whose npm distributions omit a license
+file (and for browser assets):
+
+Pi and Chord — Copyright (c) 2025 Mario Zechner; Earendil Works contributors.
+https://github.com/earendil-works/pi/blob/v1.10.0/LICENSE
+LobeHub icons — Copyright (c) 2023 LobeHub. Model-provider marks identify the
+corresponding providers; they do not imply endorsement.
+https://github.com/lobehub/lobe-icons/blob/c9236c6735763f2778e7ca759488f9a486450249/LICENSE
+Standard Webhooks — Copyright (c) 2023 Svix (https://www.svix.com).
+https://github.com/standard-webhooks/standard-webhooks/blob/daee8284cfe9d4e435ec16e3e68a8f30084d6aaf/libraries/LICENSE
+proxy-agent-negotiate — Nathan Rajlich <nathan@tootallnate.net>.
+https://github.com/TooTallNate/proxy-agents/tree/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate
+data-uri-to-buffer — Copyright (c) 2014 Nathan Rajlich <nathan@tootallnate.net>.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+AWS SDK credential-provider-http, credential-provider-login and nested-clients
+are licensed under the Apache License, Version 2.0; see AWS-SDK-LICENSE.txt.
+The fflate replay reader's license is included in fflate-LICENSE.txt.

@@ -1,0 +1,26 @@
+<Project>
+  <!-- Copy to GameReferences.local.props only when an adapter issue needs these.
+       Set GameDir explicitly or export SEA_POWER_GAME_DIR; never commit game DLLs.
+       This example does not install BepInEx or copy anything into the game. -->
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == ''">$(SEA_POWER_GAME_DIR)</GameDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GameDir)' != ''">
+    <Reference Include="Seapower-Scripts">
+      <HintPath>$(GameDir)/Sea Power_Data/Managed/Seapower-Scripts.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx">
+      <HintPath>$(GameDir)/BepInEx/core/BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameDir)/BepInEx/core/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,3 @@
+NTDS Icons, copyright 2026 Peter Ellis Jones. Reserved font name: NTDS Icons.
+Unmodified web font from https://github.com/peterellisjones/ntds-icons/tree/d8ea3a16b7ef548b33d10c46928581d8de456404/assets
+Distributed under the SIL Open Font License 1.1; see OFL.txt in this directory.

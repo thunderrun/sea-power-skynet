@@ -1,0 +1,56 @@
+# Local credentials and environment overrides
+.env
+.env.*
+!.env.example
+
+# Local experiment outputs and Python caches
+node_modules/
+.companion/
+artifacts/
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local game references, proprietary assets, saves, and machine settings
+GameReferences.local.props
+*.local.props
+*.local.json
+game/
+game-data/
+game-references/
+saves/
+logs/
+.tools/
+.vs/
+.idea/
+.vscode/
+
+# Managed/Python build and release outputs
+**/bin/
+**/obj/
+build/
+dist/
+release-artifacts/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+TestResults/
+*.user
+*.suo
+*.dll
+*.exe
+*.pdb
+*.so
+*.dylib
+*.zip
+*.7z
+*.tar.gz
+
+# Raw native referee recordings, never policy fixtures or release inputs
+*.acmi
+*.ACMI
+/tools/shot-playground/public/
+*.acmi.gz

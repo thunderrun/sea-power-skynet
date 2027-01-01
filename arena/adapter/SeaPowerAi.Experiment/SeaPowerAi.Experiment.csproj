@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>SeaPowerAi.Experiment</AssemblyName>
+    <RootNamespace>SeaPowerAi.Experiment</RootNamespace>
+    <GameDir Condition="'$(GameDir)' == ''">$(SEA_POWER_GAME_DIR)</GameDir>
+    <BepInExDir Condition="'$(BepInExDir)' == ''">../../.tools/bepinex-5.4.23.6/BepInEx/core</BepInExDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="All" />
+    <Reference Include="BepInEx"><HintPath>$(BepInExDir)/BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="RequireLocalReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(GameDir)/Sea Power_Data/Managed/UnityEngine.CoreModule.dll')" Text="Explicit local game references are required for this diagnostic-only project; it is not part of game-free CI." />
+  </Target>
+</Project>

@@ -1,0 +1,3 @@
+{"session_id":"fixture-link","scene_generation":1,"snapshot_sequence":1,"simulation_s":17,"own_units":[{"actor_id":"unit-1","identity":{"display_name":"Bodø"}}],"contacts":[]}
+{"event":"agent_tool","thread":"Theater","session":"tool-replay-fixture","simulation_s":17,"text":"assign_group","data":{"name":"Survey","actors":["unit-1"],"order":"Survey Bodø harbor.","active":true}}
+{"event":"agent_tool","thread":"Theater","session":"tool-replay-fixture","simulation_s":18,"text":"send_message","data":{"to":"Survey","submission":12}}
