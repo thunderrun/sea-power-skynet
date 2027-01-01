@@ -18,6 +18,8 @@ Skynet 2 runs on [Sea Power Commander](arena/). Its BepInEx plugin powers the in
 
 ## Carriers at War · Britain vs Argentina
 
+In the [Falklands test match](headless/DUELS.md#falklands-integration-checks), Sea Power awarded Britain a victory at **1:00:07.6**. One Astra session sank ARA 25 de Mayo and kept HMS Invincible afloat for the required 30 minutes against Neon Orchestrator with Helium. The fleets have different starting conditions. Use paired games to compare commanders.
+
 Use PowerShell 7.4+, Windows x64 and your Steam installation. Use Python 3.11+ on PATH in a source checkout. The first run creates a separate game copy under `%LOCALAPPDATA%\SeaPowerSkynet\arena-lab` and downloads verified runtimes. Leave space for the copy and recordings. The default test issues scripted orders without using a model account.
 
 ```powershell

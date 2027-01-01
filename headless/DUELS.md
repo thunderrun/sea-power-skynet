@@ -93,6 +93,34 @@ Keep recordings and logs private. A single match tests integration. These sides 
 
 ## Falklands integration checks
 
+### Carriers at War, full Orchestrator match
+
+Sea Power 0.9.3 build 261116 returned **Victory for Britain** at 1:00:07.6. Britain sank ARA 25 de Mayo at 30:07.6 and kept HMS Invincible afloat for the next 30 minutes. Both objectives were marked complete. The referee stopped on the game's first decisive status, before the separate mission-ended flag. The British scenario used seed 1982, a 90-second review interval, a three-hour horizon and the Commander 0.17.1 duel adapter. This run preceded the change making Commander the desktop engine too.
+
+| Metric | Britain · Astra | Argentina · Neon Orchestrator + Helium |
+| --- | ---: | ---: |
+| Completed decisions | 58 | 55 |
+| Median response time | 3.92 s | 25.61 s |
+| Proposed orders | 184 | 121 |
+| Refused before submission | 20 | 13 |
+| IDs matched to the correct broker | 164 / 164 | 108 / 108 |
+| Accepted or acknowledged | 163 | 107 |
+| Cancelled by broker | 1 | 0 |
+| Rejected by broker | 0 | 1 |
+| Recorded takeoffs | 20 | 2 |
+| Recorded weapon launches | 15 | 23 |
+| Recorded losses | 1 | 6 |
+
+The British side lost Black 1-1. Argentina lost its carrier, one S-2E, two Super Étendards and two A-4Cs. Each loss was reported by the owning side. The two A-4Cs shared a display name and had distinct actor IDs.
+
+The clock audit passed all 122 steps at 1×. The two replays contained 3,600 and 3,599 player and opponent snapshots respectively. Both plots loaded in the replay viewer. All 272 broker submissions matched the sending side. No duplicate sends, crossed IDs, missing feedback or unattributed commands were found.
+
+Codex ran a single `gpt-6.3-astra` instance. Antigravity reported `gemini-pro-orchestrator-neon` with 55 handoffs. Its event stream did not identify the internal worker. A separately confirmed `gemini-helium-high` session reviewed all 55 drafts before orders were submitted. The two latency measurements therefore cover different workflows.
+
+This was one game with fixed fleet assignments. No model ranking follows from it. Three interrupted Orchestrator setup and development runs were excluded from the win count. The public repository includes these aggregate results only. Full transcripts, player plots and credentials stay local.
+
+### Scripted and Helium checks
+
 On Sea Power 0.9.3 build 261116, the game acknowledged both speed orders at 1.13 game seconds and both launch orders at 2.17 seconds. The scripted probe separately confirmed the commanded speeds of 21 and 18 knots and the two new launch queue entries.
 
 The initial five-minute model test used the British scenario at 1× with seed 1982. The referee recorded 302 snapshots per side. Both objectives were active at the time limit, so the trial ended without a verdict. This short run was used to check the transport and replay before adding the synchronized opening briefing.
@@ -101,5 +129,18 @@ The initial five-minute model test used the British scenario at 1× with seed 19
 | --- | --- | ---: | ---: | ---: | ---: |
 | Britain | GPT-6.3 Astra | 7 | 30 / 30 | 4 | 0 |
 | Argentina | Helium High | 9 | 30 / 30 | 5 | 0 |
+
+### Commander as the shared game engine
+
+On build 261116 the Skynet 2 installer loaded one BepInEx plugin in an isolated desktop copy. The MCP client exposed 122 tools. The roster, map and formation views matched the six British ships. An enemy roster request returned zero ships. On HMS Invincible, the next observations confirmed a 21-knot command, air-search radar activation, silence under EMCON, a running route and two queued Sea Harriers. The separate [in-game check](../arena/SKYNET_MCP.md) also rejected a stale context, spoofed command ID, foreign actor and missing loadout.
+
+The installed duel runner repeated the 35-second scripted check at 1×. It confirmed the speed and two-aircraft queue on each carrier through the same Commander build.
+
+The installed runner also completed `-Mode Helium -Paired -Seconds 120` with seed 1982. Each game used fresh sessions, a synchronized opening and 1× speed. All 93 submitted orders matched their own side's broker. Both games reached the time limit with zero recorded losses. Neither counted as a win.
+
+| Game | Britain · decisions · orders | Argentina · decisions · orders |
+| --- | --- | --- |
+| 1 | Astra · 3 · 18 | Helium High · 4 · 26 |
+| 2 | Helium High · 3 · 24 | Astra · 4 · 25 |
 
 For regular Steam play, see [Skynet Commander](../arena/README.md).

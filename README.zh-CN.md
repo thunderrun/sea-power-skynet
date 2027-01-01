@@ -18,6 +18,8 @@ Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等�
 
 ## 福克兰群岛航母对决 · Carriers at War
 
+在[福克兰群岛实测](headless/DUELS.md#falklands-integration-checks)中，游戏在 **1:00:07.6** 判定英方胜利。英方由单一 Astra 会话指挥，击沉阿方航母“五月二十五日”号后，“无敌”号又坚持了任务要求的 30 分钟。阿方使用 Neon Orchestrator 和 Helium。双方初始条件不同，比较模型表现时建议交换阵营进行配对测试。
+
 需要 Windows x64、PowerShell 7.4 或更新版本和 Steam 版游戏。从源码运行时，请把 Python 3.11 或更新版本加入 PATH。首次运行会在 `%LOCALAPPDATA%\SeaPowerSkynet\arena-lab` 创建游戏副本并下载经过校验的运行环境。请为副本和回放预留磁盘空间。默认只用脚本检查双方能否下令，不调用模型。
 
 ```powershell
