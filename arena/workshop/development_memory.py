@@ -38,7 +38,12 @@ def processes(proc, root, game_pid, host_pid, tracked):
         elif name in ('Sea Power.exe', 'node.exe'):
             # Wine can reparent a Windows process before the first sample.
             try:
-                if Path(os.readlink(folder/'cwd')).is_relative_to(root):
+                target = os.readlink(folder/'cwd')
+                # Windows readlink can return the extended drive path for the
+                # same absolute link used by the local diagnostics fixture.
+                if os.name == 'nt':
+                    target = target.removeprefix('\\\\?\\')
+                if Path(target).is_relative_to(root):
                     pending.append(pid)
             except OSError:
                 pass

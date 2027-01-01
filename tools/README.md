@@ -23,6 +23,27 @@ Install .NET SDK 8 or later, the .NET Framework C# compiler, BepInEx 5 and Keel 
 
 Each bridge build gets a fresh UTC stamp. The build script publishes only the two DLLs, the bridge stamp and `payload/SHA256SUMS`. Review the changes before committing. The legacy `bridge/package_release.py` provides the file mapping shared by the installer. Its standalone ZIP command expects the legacy checkout layout.
 
+## Build and test Skynet Commander
+
+The optional Commander component has separate sources in [arena](../arena/README.md). The checked-in archive lets players skip this build. To rebuild on Windows use Node.js 24.22.3 x64 with npm, the .NET SDK and a supported game copy with BepInEx 5 installed. The plugin targets .NET Framework 4.7.2. The offline native test project requires .NET SDK 10.
+
+```powershell
+$game = 'D:\SteamLibrary\steamapps\common\Sea Power'
+python -B .\tools\build_arena.py $game
+Push-Location .\arena
+try {
+    npm test
+    dotnet run --project adapter/SeaPowerAi.Experiment.Tests -c Release
+    dotnet run --project adapter/SeaPowerAi.Experiment.Tests -c Release --no-build -- --verify-native-bindings "$game\Sea Power_Data\Managed"
+} finally {
+    Pop-Location
+}
+```
+
+The builder runs `npm ci`, TypeScript checks, the web build, the native build and the companion host bundler. Use `--reuse-dependencies` only after installing the exact lockfile. Build from a commit so the UI can show its source revision. Review `addons/SkynetCommander.zip` and `addons/SkynetCommander.sha256` together. The archive includes the four Commander libraries, the host, the web app, game API descriptions and license notices. The installer downloads and verifies Node separately.
+
+For the packaged host smoke tests, set `COMPANION_SMOKE_ENTRY` to the staged plugin's `app\companion\host\server.js` and `COMPANION_SMOKE_NODE` to its `runtime\node.exe` before running `npm test`. The metadata check reads local game assemblies. To verify orders in the actual game without calling model providers, run `.\Run-Duel.bat` as described in the [duel guide](../headless/DUELS.md).
+
 ## Package a clean commit
 
 ```powershell
@@ -38,6 +59,8 @@ Before publishing, extract the release outside this checkout. Point it at a disp
 .\Check.bat -InstallRoot 'D:\QA\Skynet'
 .\Setup-Headless.bat -InstallRoot 'D:\QA\Skynet' -LabDirectory 'D:\QA\Lab'
 ```
+
+To also test the optional component, repeat the install command with `-Commander`. Check the managed file count, upgrade once without the flag and verify the component is still present. Uninstall from the disposable copy and verify that unrelated files remain.
 
 The offline MCP check and the live game check have separate results. Only a matching `/ping` on the desktop game proves the HTTP path. The lab uses a private mailbox and a separate game profile. Follow the [tutorial check](../README.md#optional-windowless-lab) with the corresponding paths.
 

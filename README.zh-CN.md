@@ -13,6 +13,25 @@ Skynet 让 Codex 等支持 MCP 的 AI 客户端接入《Sea Power: Naval Combat 
 | [Bridge 桥接插件](bridge/) | 连接游戏与本机 MCP 服务。可以先做只读检查。 |
 | [Commander 指挥技能](commander/) | 给 AI 使用的 `seapower-tactical-play` 技能、参考资料和 Python 辅助脚本。 |
 | [Headless 无窗口运行器](headless/) | 使用独立的游戏配置，支持重复运行、记录模拟时间和生成战役报告。 |
+| [Skynet Commander](arena/) | 在游戏中设置双方 AI，分配舰艇与编队，查看战术地图、电影镜头和回放。 |
+| [AI 对战](headless/DUELS.md) | 双方在同一局游戏中以 1 倍速指挥，各自接收本方情报，赛后可查指令回执和战报。 |
+
+## 福克兰群岛航母对决 · Carriers at War
+
+需要 Windows x64、PowerShell 7.4 或更新版本和 Steam 版游戏。从源码运行时，请把 Python 3.11 或更新版本加入 PATH。首次运行会在 `%LOCALAPPDATA%\SeaPowerSkynet\arena-lab` 创建游戏副本并下载经过校验的运行环境。请为副本和回放预留磁盘空间。默认只用脚本检查双方能否下令，不调用模型。
+
+```powershell
+.\Run-Duel.bat
+.\Run-Duel.bat -Mode Helium -Seconds 300
+.\Run-Duel.bat -Mode Live
+.\Run-Duel.bat -Mode Replay
+```
+
+模型对战会使用已登录的 `codex.exe` 和 `agy.exe`，并消耗相应账户的额度。英方由单一 GPT-6.3 Astra 会话指挥。阿方在 **Helium** 短测中只用 Helium，在 **Live** 模式中使用 Neon Orchestrator 和 Helium。**Team** 模式把规划和执行分配给独立的 Neon 和 Helium 会话。[对战指南](headless/DUELS.md) 列出了模型标识、时限和回放方法。
+
+对战开始后，在第二个终端运行 `.\Run-Duel.bat -Mode Watch` 即可只读观战。使用 `-Mode Report` 生成离线战报，使用 `-Mode Scores` 查看本地赛绩。用相同参数再开一局并加上 `-SwapSides`，双方就会交换阵营。
+
+如需在正常 Steam 游戏中使用 Commander，先退出游戏，运行 `Install.bat -Commander`。请停用单独订阅的 Commander 创意工坊版本，避免重复加载。启动游戏后在主菜单打开 **Commander OFF**，按需启用各项功能。只安装原有桥接插件仍可使用 `Install.bat`。
 
 ## 实战示例 · UK07
 

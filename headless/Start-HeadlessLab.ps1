@@ -7,6 +7,7 @@ param(
     [ValidateSet(1, 2, 3, 5, 10, 20, 30, 50, 100)][int]$Speed = 1,
     [ValidateRange(10, 300)][int]$HandshakeTimeout = 90,
     [scriptblock]$OnReady,
+    [switch]$Arena,
     [switch]$RevealAllBridge,
     [switch]$AcknowledgeMessages
 )
@@ -17,6 +18,9 @@ $stage = Join-Path $lab 'game'
 $data = Join-Path $stage 'Sea Power_Data'
 $exe = Join-Path $stage 'Sea Power.exe'
 $assets = Join-Path $data 'StreamingAssets'
+if ($Arena -and ($RevealAllBridge -or !$OnReady -or !(Test-Path -LiteralPath (Join-Path $stage 'BepInEx/plugins/SkynetCommander/SeaPowerAi.PlayerBridge.dll')))) {
+    throw 'Arena requires the Commander plugin, a referee and a private run without the full-information bridge.'
+}
 if ([IO.Path]::IsPathRooted($Mission)) { throw 'Pass a mission path relative to the cloned StreamingAssets directory.' }
 $file = Get-Item -LiteralPath ([IO.Path]::GetFullPath($Mission, $assets))
 if ($file.PSIsContainer -or $file.Extension -ine '.ini' -or
@@ -53,6 +57,8 @@ try {
     $run = Join-Path $lab "runs/$id"
     $mailbox = [IO.Directory]::CreateDirectory((Join-Path $run 'mailbox')).FullName
     $envForChild = @{
+        SKYNET_ARENA = if ($Arena) { '1' } else { $null }
+        COMPANION_PORT = if ($Arena) { '0' } else { $null }
         SEAPOWER_LAB_MAILBOX = $mailbox
         SEAPOWER_LAB_RUN_ID = $id
         SEAPOWER_LAB_MISSION = $file.FullName

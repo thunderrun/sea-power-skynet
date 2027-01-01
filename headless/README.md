@@ -2,6 +2,8 @@
 
 Run *Sea Power* locally in Unity batch mode without opening a game window. The standalone runner checks scenario loading and the simulation clock. An optional campaign client compares attempts from the same UK campaign save and keeps the best verified checkpoint.
 
+For real-time two-sided play, use the [Skynet Commander duel guide](DUELS.md). Its private game uses separate Commander observations and refuses the full-information bridge.
+
 ## Skynet installer
 
 Use the [Windows release](../README.md#optional-windowless-lab) or [简体中文指南](../README.zh-CN.md) for prebuilt plugins, a private Python runtime and automatic loader download. The instructions below also cover a standalone build from source.

@@ -1,5 +1,6 @@
 """Package committed files and a pinned private Python runtime, never the game tree."""
 import hashlib
+from io import BytesIO
 from pathlib import Path
 import re
 import subprocess
@@ -8,6 +9,27 @@ from zipfile import ZipFile, ZIP_STORED
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "sea-power-skynet/"
+FIXTURE = PREFIX + "arena/companion/tests/fixtures/replay-tool-calls.jsonl"
+FIXTURE_SHA = "583dd1279140e9055cebb5234244d353d2d92b2264b2a2794792a00b4c66ba23"
+
+
+def check_commander(package):
+    """Only distribute the four mod libraries, the companion and its notices."""
+    payload = PREFIX + "addons/SkynetCommander"
+    content = package.read(payload + ".zip")
+    if package.read(payload + ".sha256").decode("ascii").split() != [
+            hashlib.sha256(content).hexdigest(), "SkynetCommander.zip"]:
+        raise ValueError("Invalid Commander checksum")
+    with ZipFile(BytesIO(content)) as add_on:
+        dlls = {f"SeaPowerAi.{module}.dll" for module in ("PlayerBridge", "Adapter.Core", "Contracts", "Transport")}
+        names = set(add_on.namelist())
+        if add_on.testzip() or {name for name in names if name.lower().endswith(".dll")} != dlls:
+            raise ValueError("Unexpected libraries in Commander")
+        required = {"app/companion/host/server.js", "app/dist/companion/index.html", "LICENSE", "NOTICE.txt",
+                    "app/HOST-LICENSES.txt", "app/dist/companion/THIRD-PARTY-NOTICES.md"}
+        if not required <= names or any(name.lower().endswith((".exe", ".token", ".pdb", ".log", ".sav", ".jsonl"))
+                                       for name in names):
+            raise ValueError("Unexpected Commander contents")
 
 
 def git(*args):
@@ -48,7 +70,12 @@ def main():
     with ZipFile(archive) as package:
         if package.testzip():
             raise ValueError("Invalid ZIP")
+        check_commander(package)
         for entry in package.namelist():
+            # This exact synthetic upstream tool-call fixture is the sole JSONL
+            # distributed with the tests. Never include local game recordings.
+            if entry == FIXTURE and hashlib.sha256(package.read(entry)).hexdigest() == FIXTURE_SHA:
+                continue
             if entry.lower().endswith((".pdb", ".exe", ".token", ".log", ".sav", ".pyc", ".jsonl")):
                 raise ValueError(f"Unexpected release file {entry}")
             if entry.lower().endswith(".dll") and entry not in (

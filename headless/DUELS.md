@@ -1,0 +1,97 @@
+# Two commanders in one Sea Power game
+
+Run the included **Carriers at War** example from the Skynet root. The referee loads the British 1982 South Atlantic scenario in one private instance, gives each side its own command link and controls the shared clock. A running Steam match and its saves are separate.
+
+## First run
+
+Use Windows x64, Steam with Sea Power installed, PowerShell 7.4 or later and Python 3.11 or later. An installed Skynet copy reuses its private Python. From a checkout, Python must be on PATH. Allow space for another copy of the game and two recordings. The default lab is `%LOCALAPPDATA%\SeaPowerSkynet\arena-lab`. Keep it outside the game directory.
+
+```powershell
+.\Run-Duel.bat
+```
+
+The scripted check uses no model accounts. It verifies the carrier speed readback on both sides before asking both flight decks for two aircraft. The referee also checks the new launch queues. Carrier flight operations can override speed commands. A script that receives only an acknowledgement fails the check.
+
+On first use, the launcher verifies or stages Skynet's private game and BepInEx, installs the checksum-pinned Commander component and downloads Node.js 24.22.3 from nodejs.org and verifies its SHA-256 digest. To prepare Node offline, place the unmodified `node-v24.22.3-win-x64.zip` in the lab's `runtime` folder. The original game does not need a separate Commander installation for a duel.
+
+## Choose the opposition
+
+Sign into Codex and Antigravity CLI on the computer running the game. Run `codex login status`, `agy login --status` and `agy models` to check. Skynet finds the standalone Windows executables on PATH or the standard user installation for Antigravity. The selected accounts provide inference and may consume quotas or incur charges. Only model modes call these services.
+
+| Command | Britain | Argentina |
+| --- | --- | --- |
+| `.\Run-Duel.bat -Mode Helium -Seconds 300` | Single Astra | One Helium session |
+| `.\Run-Duel.bat -Mode Live` | Single Astra | Antigravity Neon Orchestrator with Helium |
+| `.\Run-Duel.bat -Mode Team` | Single Astra | A separate Neon planner and Helium executor |
+| `.\Run-Duel.bat -Mode Preflight` | Readiness check | Orchestrator readiness check, no game |
+
+- **Britain** uses one Codex app-server process and one ephemeral `gpt-6.3-astra` conversation per game. Delegation and shell features are disabled.
+- **Live** selects `gemini-pro-orchestrator-neon` and sets `gemini-4-neon-high` as planner and `gemini-helium-high` as executor for this session. The generic Orchestrator ID can select a different model. There is no automatic switch to Carbon or Hydrogen. Internal plan handoff is allowed. When stream metadata does not identify Helium on a turn, Skynet explicitly sends the draft and the same side's report to a persistent Helium session for execution review. The referee records native observations and explicit reviews separately.
+- **Team** uses two independent Antigravity CLI conversations with those same model IDs. Skynet passes each Neon draft to Helium and uses the resulting order batch. This mode is useful when the provider's built-in Orchestrator is unavailable.
+- **Helium** uses only `gemini-helium-high` for Argentina. A Helium trial is labeled separately from an Orchestrator match.
+
+To give both models a turn with each fleet, repeat the same command with `-SwapSides`. This places Antigravity on the British side and Astra on the Argentine side. The mission, objectives and fog of war stay with each fleet. Each command starts exactly one game.
+
+If Antigravity requires a proxy, set `$env:SKYNET_AGY_PROXY` to your local proxy URL in the calling PowerShell session. The override applies only to the Antigravity CLI child processes. No proxy is configured by default. Do not put credentials in the repository.
+
+## Match rules
+
+The default is `original/missions/Campaign Scenarios/South Atlantic 1982/Carriers At War - Britain (1982).ini`, seed 1982. Britain must sink the Argentine carrier and keep HMS Invincible afloat through the subsequent 30 minutes. Argentina receives an opening objective based on the Argentine scenario's public briefing and its own observations. The referee never reads future triggers to supply a player. The scenario determines the forces and their starting positions.
+
+1. Both Commander links must attach at time zero. The two clients independently prepare opening orders during the briefing pause. The game starts when both have answered. The first orders are sent after the clock starts.
+2. Each client sees only its own detached Commander report, known contacts and previous receipts. The original full-information lab bridge, live web controls and built-in opposing brief writer are disabled in a duel. The referee has access to both sides' files. Treat it as trusted local software.
+3. Both sides run at **1×**. The native controller acknowledges ordinary notices and checks the clock in short steps. No side receives a time control. After the opening, game time continues while models think. The normal review period is 90 simulated seconds. A new track or unit can bring a review forward, with the same minimum interval on both sides. Each side has at most one pending decision.
+4. A batch can contain up to 12 game orders. The host checks the side, session, live link, actor, action schema and clock. Orders older than 120 game seconds expire. The referee never retries a batch with an unknown outcome. The transport supports route and formation orders, sensors, doctrine, aircraft, submarine controls, identification, targeting, countermeasures and wire guidance. The normal interactive Theater has additional read and analysis tools.
+5. Sea Power's native Victory or Defeat determines the winner from the player perspective. A time limit, driver failure or missing record cannot award victory. Counts of accepted orders do not prove their effects. A unit disappearing from a plot alone does not count as a loss.
+
+Use `-Seconds` for the match horizon (20 to 43,200 game seconds), `-ReviewSeconds` for the normal review period (15 to 600), `-Seed` for a signed 32-bit game seed and `-LabDirectory` or `-GameDirectory` for a custom installation. The default horizon is 35 seconds for scripted checks, 300 for Helium and 10,800 for Live and Team. `-Mission` accepts a path under the private game's StreamingAssets. Other missions use their own reports and generic side instructions. Scripted mode requires a controllable carrier with suitable aircraft on each side.
+
+## Follow a live game
+
+Open a second PowerShell window after both links have attached.
+
+```powershell
+.\Run-Duel.bat -Mode Watch
+```
+
+The local `watch.html` shows both fleets' contact counts, decisions, order receipts, recorded takeoffs and losses. It refreshes every ten seconds. Expand a receipt for the game's own timestamps, status or rejection reason. The viewer reads the two recordings and referee logs without a network listener or access to game controls. Keep it away from the competitors. Use `-NoBrowser` to print the local path without opening it. Closing the spectator console leaves the game running.
+
+## Results and replay
+
+```powershell
+.\Run-Duel.bat -Mode Report
+.\Run-Duel.bat -Mode Replay
+.\Run-Duel.bat -Mode Replay -VerifyOnly
+.\Run-Duel.bat -Mode Scores
+```
+
+**Report** and **Replay** use the latest completed match. Add `-RunId` and the run ID printed by the launcher to select an earlier match. **Replay** opens the bundled Commander viewer with a temporary copy of both plots. Choose a match and switch sides or seek by timestamp. Press Enter in the console to close the viewer. **VerifyOnly** checks the actual local HTTP responses for a paired recording and both roles without opening a browser. The replay command checks the plugin installation, so wait for the current game to finish before running it.
+
+**Scores** reads existing model matches in the lab and writes `scores.json` without contacting a model. It reports native wins separately for Helium, Live and Team. It keeps time limits, interruptions, unfinished games and unverifiable records separate. A counted win requires the game's Victory or Defeat, a verified 1× clock, both model confirmations, one Astra instance, evidence of Helium participation and no outstanding receipt. A matched block requires equal numbers of decided games with the roles reversed and matching mission, seed, build, runner, mode, duration limit and review period. Earlier records without those checksums cannot form matched blocks. The raw win counts include unpaired games and do not establish a model ranking.
+
+Each run lives in `runs\<run-id>` under the lab.
+
+| File | Contents |
+| --- | --- |
+| `duel.json` | Mode, seed, game build, local checksums, live state, model confirmations, handoffs, order totals and verdict |
+| `watch.html` | Optional read-only spectator page generated by Watch |
+| `debrief.html`, `debrief.json` | Offline contact graph, decision times, events, recorded losses, objectives and order summaries |
+| `journal.jsonl` | Game clock, notices, speed checks and native result |
+| `decisions.jsonl` | Public order summaries, order batches and receipts |
+| `commander\matches\` | Separate player and opponent recordings |
+| `loader.log`, `unity.log` | Local startup and game diagnostics |
+
+Keep recordings and logs private. A single match tests integration. These sides have different forces, starting conditions, opportunities and objectives. For comparisons, repeat with agreed limits and multiple seeds, record the exact game and model builds, and separate timeouts and technical interruptions from losses. Seeding the exposed game generators does not guarantee deterministic simulation or model behavior.
+
+## Falklands integration checks
+
+On Sea Power 0.9.3 build 261116, the game acknowledged both speed orders at 1.13 game seconds and both launch orders at 2.17 seconds. The scripted probe separately confirmed the commanded speeds of 21 and 18 knots and the two new launch queue entries.
+
+The initial five-minute model test used the British scenario at 1× with seed 1982. The referee recorded 302 snapshots per side. Both objectives were active at the time limit, so the trial ended without a verdict. This short run was used to check the transport and replay before adding the synchronized opening briefing.
+
+| Fleet | Controller | Decisions | Orders accepted or acknowledged | Takeoffs | Recorded losses |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Britain | GPT-6.3 Astra | 7 | 30 / 30 | 4 | 0 |
+| Argentina | Helium High | 9 | 30 / 30 | 5 | 0 |
+
+For regular Steam play, see [Skynet Commander](../arena/README.md).

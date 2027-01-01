@@ -16,7 +16,7 @@ from urllib.request import ProxyHandler, build_opener
 from uuid import uuid4
 
 SOURCE = Path(__file__).resolve().parents[1]
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PAYLOAD = ("SeaPowerAgentBridge.dll", "SeaPowerAgentBridge.build", "SeaPower.Headless.dll")
 PERSONAL = ("setting.ini", "persona.md", "language_cn/", "language_en/", "portrait/")
 
@@ -121,9 +121,13 @@ def build_stage(temp, game, mod):
     stage_mod(temp / "mod", game, SOURCE / "payload", VERSION, ref)
     app = temp / "local/app"
     for pattern in ("payload/SHA256SUMS", *("payload/" + f for f in PAYLOAD),
-                    "headless/*.ps1", "headless/*.py", "headless/README.md",
+                    "headless/*.ps1", "headless/*.py", "headless/README.md", "headless/DUELS.md",
                     "commander/*.md", "commander/references/*.md", "commander/scripts/*.py",
-                    "launcher/*.ps1", "launcher/setup.py", "Check.bat", "Uninstall.bat",
+                    "launcher/*.ps1", "launcher/setup.py", "launcher/arena_component.py",
+                    "addons/SkynetCommander.zip", "addons/SkynetCommander.sha256", "arena/LICENSE", "arena/README.md",
+                    "arena/docs/*.md", "arena/docs/*.json", "arena/workshop/NOTICE.txt", "arena/adapter/README.md",
+                    "arena/scenarios/*.ini", "arena/scenarios/README.md", "arena/companion/web/public/fonts/ntds/*.txt",
+                    "Run-Duel.bat", "Check.bat", "Uninstall.bat",
                     "Setup-Headless.bat", "Connect-Codex.bat", "README*.md", "CREDITS.md",
                     "assets/skynet-banner.png", "assets/uk07-live-run.png", "assets/uk07-debrief.png"):
         for src in SOURCE.glob(pattern):
@@ -158,19 +162,33 @@ def retire(roots, key, meta, swap):
     swap(path, safe_path(roots["local"], original) if original else None, key)
 
 
-def install(game, roots, receipt, old):
+def install(game, roots, receipt, old, commander=False):
     home, mod = roots["local"], roots["mod"]
+    previous = any(k.startswith("arena/") for k in old)
+    commander = commander or previous
     state = {"version": VERSION, "gameDirectory": str(game), "python": sys.executable,
              "root": str(home / "app"), "files": {}}
     with tempfile.TemporaryDirectory(prefix="skynet-") as tmp, transaction(home) as swap:
         temp = Path(tmp)
         build_stage(temp, game, mod)
+        if commander:
+            sys.path.insert(0, str(SOURCE / "launcher"))
+            from arena_component import stage_component
+            dest = roots["arena"]
+            if dest.exists() and not previous and any(dest.iterdir()):
+                raise ValueError(f"Commander folder already exists and is not managed by Skynet: {dest}")
+            for dll in (game / "BepInEx/plugins").rglob("SeaPowerAi.PlayerBridge.dll"):
+                if dll.parent != dest:
+                    raise ValueError(f"Commander is already installed under {dll.parent}. Use one copy.")
+            stage_component(temp / "arena", game, safe_path(home, "runtime"))
         staged = {p.relative_to(temp).as_posix(): p for p in sorted(temp.rglob("*")) if p.is_file()}
         for key in old.keys() - staged.keys():
             retire(roots, key, old[key], swap)
         for key, src in staged.items():
             path = location(roots, key)
             current = digest(path) if path.is_file() else None
+            if current and key.startswith("arena/") and current != old.get(key, {}).get("sha256"):
+                raise ValueError(f"Preserve the locally edited Commander file before upgrading: {path}")
             if current and key.startswith("mod/") and key[4:].startswith(PERSONAL):
                 if key not in old or current != old[key]["sha256"]:
                     continue
@@ -187,17 +205,21 @@ def install(game, roots, receipt, old):
         swap(receipt, manifest, "install.json")
     print(f"Installed Skynet {VERSION} in {home}")
     print(f"Bridge: {mod}")
+    if commander:
+        print(f"Commander: {roots['arena']}")
 
 
 def uninstall(roots, receipt, files):
     home = roots["local"]
     empty = {roots["mod"] / "comms"}
+    if any(k.startswith("arena/") for k in files):
+        empty.add(roots["arena"])
     with transaction(home) as swap:
         for key, meta in files.items():
             path = location(roots, key)
             retire(roots, key, meta, swap)
             parent = path.parent
-            while parent not in (home, roots["mod"]):
+            while parent not in roots.values():
                 empty.add(parent)
                 parent = parent.parent
         swap(receipt, None, "install.json")
@@ -260,11 +282,11 @@ def check(home, mod):
     return 0
 
 
-def main(action, game, home):
+def main(action, game, home, commander=False):
     if sys.version_info < (3, 11):
         raise ValueError("Python 3.11 or newer required.")
     mod = safe_path(game, "Sea Power_Data/StreamingAssets/dsh-spmcp")
-    roots = {"local": home, "mod": mod}
+    roots = {"local": home, "mod": mod, "arena": safe_path(game, "BepInEx/plugins/SkynetCommander")}
     receipt = safe_path(home, "install.json")
     state = {}
     if receipt.exists():
@@ -272,10 +294,16 @@ def main(action, game, home):
         if Path(state["gameDirectory"]) != game or Path(state["root"]) != home / "app":
             raise ValueError("Different installation found. Choose another -InstallRoot.")
     if action == "install":
-        install(game, roots, receipt, state.get("files", {}))
+        install(game, roots, receipt, state.get("files", {}), commander)
     elif action == "uninstall":
         uninstall(roots, receipt, state["files"])
     elif action == "check":
+        managed = {k: m for k, m in state["files"].items() if k.startswith("arena/")}
+        for key, meta in managed.items():
+            if digest(location(roots, key)) != meta["sha256"]:
+                raise ValueError(f"Commander file changed: {key}")
+        if managed:
+            print(f"Commander OK. Verified {len(managed)} files.")
         return check(home, mod)
     elif action == "connect":
         connect_codex(home, mod)
@@ -285,7 +313,7 @@ def main(action, game, home):
 
 if __name__ == "__main__":
     try:
-        sys.exit(main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])))
+        sys.exit(main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), "--commander" in sys.argv[4:]))
     except Exception as error:
         print(f"Skynet failed: {error}", file=sys.stderr)
         sys.exit(1)

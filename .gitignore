@@ -4,6 +4,7 @@ __pycache__/
 /dist/
 /runtime/
 /lab/
+/arena-lab/
 *.token
 *.pdb
 *.log

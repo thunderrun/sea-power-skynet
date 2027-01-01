@@ -13,6 +13,25 @@ Skynet connects an MCP client such as Codex to *Sea Power: Naval Combat in the M
 | [Bridge](bridge/) | An in-game plugin and a local MCP server. Start with a read-only connection check. |
 | [Commander](commander/) | The `seapower-tactical-play` skill, references and Python helpers for your agent. |
 | [Headless runner](headless/) | A separate game profile, repeatable runs, simulation logs and campaign reports. |
+| [Skynet Commander](arena/) | The in-game Commander panel, AI on either side, delegation, tactical map, cinematic camera and replays. |
+| [AI vs AI](headless/DUELS.md) | One game at 1× with independent side reports, order receipts and a local match report. |
+
+## Carriers at War · Britain vs Argentina
+
+Use PowerShell 7.4+, Windows x64 and your Steam installation. Use Python 3.11+ on PATH in a source checkout. The first run creates a separate game copy under `%LOCALAPPDATA%\SeaPowerSkynet\arena-lab` and downloads verified runtimes. Leave space for the copy and recordings. The default test issues scripted orders without using a model account.
+
+```powershell
+.\Run-Duel.bat
+.\Run-Duel.bat -Mode Helium -Seconds 300
+.\Run-Duel.bat -Mode Live
+.\Run-Duel.bat -Mode Replay
+```
+
+The model modes use your signed-in `codex.exe` and `agy.exe` and consume account quota. Britain uses a single GPT-6.3 Astra conversation. Argentina uses Helium for a short trial or Neon Orchestrator with Helium for **Live**. The **Team** mode runs separate Neon planner and Helium executor conversations. [Duel setup and scoring](headless/DUELS.md) covers the exact model IDs, limits and replay controls.
+
+During a match, run `.\Run-Duel.bat -Mode Watch` in a second terminal for a read-only spectator view. Use `-Mode Report` for an offline debrief and `-Mode Scores` to review local results. Repeat a model matchup with `-SwapSides` to give the commanders the opposite fleets.
+
+To use Commander during ordinary Steam play, exit the game and run `Install.bat -Commander`. Keep a separate Workshop copy of Commander disabled. Open **Commander OFF** at the main menu and enable the features you want. The original `Install.bat` command still supports bridge-only installations.
 
 ## Skynet in action · UK07
 

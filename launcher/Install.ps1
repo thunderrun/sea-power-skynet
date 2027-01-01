@@ -6,6 +6,7 @@ param(
     [string]$SteamDirectory,
     [string]$InstallRoot,
     [string]$Python,
+    [switch]$Commander,
     [switch]$NoPause
 )
 $ErrorActionPreference = 'Stop'
@@ -98,7 +99,9 @@ try {
     Write-Host "Game: $game"
     if ($loader.Ready) { Write-Host "Loader files found. Keel=$($loader.Keel) AnchorChain=$($loader.AnchorChain)" }
     $interpreter = Get-SkynetPython
-    & $interpreter -I -B -X utf8 (Join-Path $PSScriptRoot 'setup.py') $Action $game $InstallRoot
+    $addons = @()
+    if ($Commander) { $addons += '--commander' }
+    & $interpreter -I -B -X utf8 (Join-Path $PSScriptRoot 'setup.py') $Action $game $InstallRoot @addons
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($Action -in @('install','check')) {
         if (!$loader.Ready) {
@@ -106,6 +109,8 @@ try {
             Write-Host 'https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459'
         }
         if ($Action -eq 'install') {
+            if ($Commander) { Write-Host 'Commander installed. Keep any separate Workshop copy disabled.' }
+            Write-Host 'Run-Duel.bat tests both sides in a separate, private copy of the game.'
             Write-Host 'Next: enable your loader and Sea Power Agent Bridge in Mods, restart the game and run Check.bat.'
             Write-Host "MCP client settings: $InstallRoot\mcp.json or $InstallRoot\codex.toml"
             Write-Host "Agent skill: $InstallRoot\app\commander"
