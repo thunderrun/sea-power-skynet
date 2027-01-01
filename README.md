@@ -33,7 +33,7 @@ The model modes use your signed-in `codex.exe` and `agy.exe` and consume account
 
 During a match, run `.\Run-Duel.bat -Mode Watch` in a second terminal for a read-only spectator view. Use `-Mode Report` for an offline debrief and `-Mode Scores` to review local results. Add `-SwapSides` to reverse the fleets for one game. Use `-Paired` for two fresh games with the same settings, one per assignment.
 
-For ordinary Steam play, exit the game and run `Install.bat`. The installer upgrades managed v1 copies and backs up the old Agent Bridge. Disable separate Workshop copies of Commander and Agent Bridge to prevent duplicate plugins. Open **Commander OFF** at the main menu for the in-game features. When Codex has the watch through MCP, leave Commander’s player-side AI off.
+For ordinary Steam play, exit the game and run `Install.bat`. The installer upgrades managed v1 copies and backs up the old Agent Bridge. Disable separate Workshop copies of Commander and Agent Bridge to prevent duplicate plugins. The Commander panel appears at the top right of the main menu. If it is collapsed, click **Commander OFF**. When Codex has the watch through MCP, leave Commander’s player-side AI off.
 
 ## Skynet in action · UK07
 
@@ -50,7 +50,7 @@ You need Windows x64, a supported Steam build (0.9.3/261116 or 0.9.3/261216) and
 1. **Prepare BepInEx 5 x64.** If it’s already installed, keep it. Otherwise install [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) using `KeelSetup.exe` from `steamapps\workshop\content\1286220\3835527459`. Skynet loads directly through BepInEx.
 2. **Exit Sea Power.** Clone `https://github.com/thunderrun/sea-power-skynet.git` to a short local path or extract the Windows package. Run **`Install.bat`** to locate the game, check compatibility, install Commander and test MCP startup.
 3. **Start Sea Power from Steam.** The Commander panel and local MCP connection share the same game plugin. You can leave the panel switched off when using only MCP.
-4. **Double-click `Check.bat`** at the main menu. Look for `MCP OK` and `Live Commander SurfaceCommandBroker OK`. An offline result verifies the client only. Load a mission to test observations and orders.
+4. **Double-click `Check.bat`** at the main menu. Look for `MCP OK` and `Live Commander SurfaceCommandBroker OK`. Keel can report zero running mods because BepInEx loads Commander directly. An offline check verifies installed files and the MCP client. Load a mission to test observations and orders.
 
 ### Connect an agent
 
@@ -60,7 +60,7 @@ You need Windows x64, a supported Steam build (0.9.3/261116 or 0.9.3/261216) and
 
 Try this first in a new conversation with your connected agent.
 
-> Check the Sea Power connection with sp_ping. Tell me the game version and whether a scenario is loaded. Do not issue any game orders.
+> Use sp_ping to check the Skynet and Commander versions, then sp_mission to tell me whether a scenario is loaded. Do not issue any game orders.
 
 With the After Action Report open, call `sp_mission_debrief({})` or run `python -X utf8 commander/scripts/sp_ops.py debrief` from the repository root. This reads the grade, score, objectives and unit losses without closing the report. When the report is closed, the bridge returns `debriefOpen: false` and omits the results.
 

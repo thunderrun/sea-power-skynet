@@ -33,7 +33,7 @@ Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等�
 
 对战开始后，在第二个终端运行 `.\Run-Duel.bat -Mode Watch` 即可只读观战。使用 `-Mode Report` 生成离线战报，使用 `-Mode Scores` 查看本地赛绩。加上 `-SwapSides` 可交换阵营进行一局。`-Paired` 会以相同参数连续运行两局，每局重新启动游戏与模型会话，第二局交换阵营。
 
-正常游玩 Steam 版时，先退出游戏，再运行 `Install.bat`。安装程序会升级由 Skynet 管理的旧版本并备份旧桥接插件。请先停用单独安装的 Commander 与 Agent Bridge 工坊版，避免重复加载。在主菜单打开 **Commander OFF** 可设置各项功能。使用 MCP 让 Codex 接管己方时，请关闭面板中的己方 AI。
+正常游玩 Steam 版时，先退出游戏，再运行 `Install.bat`。安装程序会升级由 Skynet 管理的旧版本并备份旧桥接插件。请先停用单独安装的 Commander 与 Agent Bridge 工坊版，避免重复加载。Commander 面板位于主菜单右上角，收起后点击 **Commander OFF** 可再次打开。使用 MCP 让 Codex 接管己方时，请关闭面板中的己方 AI。
 
 ## 实战示例 · UK07
 
@@ -50,7 +50,7 @@ Skynet 在聊天中实时汇报任务进展，并在任务结束后总结结果�
 1. **准备 BepInEx 5 x64。** 已安装可跳过。也可以在 Steam 订阅 [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459)，运行 `steamapps\workshop\content\1286220\3835527459` 中的 `KeelSetup.exe` 并点击 **Install**。Skynet 直接通过 BepInEx 加载。
 2. **退出游戏。** 将 `https://github.com/thunderrun/sea-power-skynet.git` 克隆到路径较短的本地文件夹，或解压 Windows 安装包。运行 **`Install.bat`** 查找游戏、检查版本、安装 Commander 并测试 MCP 服务。
 3. **从 Steam 启动游戏。** 游戏面板和 MCP 接口共用 Commander 插件。只用 MCP 时可以让面板保持关闭。
-4. **进入主菜单后双击 `Check.bat`。** 同时看到 `MCP OK` 和 `Live Commander SurfaceCommandBroker OK` 表示已验证游戏连接和插件版本。离线时只能验证客户端。请载入任务后再测试态势和命令。
+4. **进入主菜单后双击 `Check.bat`。** 同时看到 `MCP OK` 和 `Live Commander SurfaceCommandBroker OK` 表示已验证游戏连接和插件版本。BepInEx 直接加载 Commander，因此 Keel 可能显示运行中的模组数为 0。离线时可校验安装文件与 MCP 客户端。请载入任务后再测试态势和命令。
 
 ### 接入 AI 客户端
 
@@ -60,7 +60,7 @@ Skynet 在聊天中实时汇报任务进展，并在任务结束后总结结果�
 
 接入后新建一个对话，先试试这句话。
 
-> 用 sp_ping 检查海权的连接，告诉我游戏版本以及当前是否已进入任务。只读取信息，不下达任何游戏指令。
+> 用 sp_ping 检查 Skynet 和 Commander 的版本，再用 sp_mission 确认是否已进入任务。只读取信息，不下达任何游戏指令。
 
 打开战后报告后，调用 `sp_mission_debrief({})`，或在仓库根目录运行 `python -X utf8 commander/scripts/sp_ops.py debrief`，即可读取评级、得分、任务目标和各方损失。读取不会关闭报告。报告未打开时，桥接插件返回 `debriefOpen: false`，不包含战果。
 

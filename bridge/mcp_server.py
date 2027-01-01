@@ -1805,7 +1805,7 @@ TOOLS = [
     },
     {
         "name": "sp_ping",
-        "description": "Check the active Skynet engine, C# broker, loaded assembly, build freshness and scene.",
+        "description": "Check Skynet and Commander versions, the C# broker, loaded assembly, build freshness and scene. inGame can be true at the main menu. Use sp_mission.inMission to check whether a scenario is loaded.",
         "inputSchema": {"type": "object", "properties": {}},
         "handler": t_ping,
     },

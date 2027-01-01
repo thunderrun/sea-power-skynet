@@ -4,7 +4,7 @@ Run [Install.bat](../Install.bat) with Sea Power closed. The installer puts one 
 
 ## Check the connection
 
-Start Sea Power, run `Check.bat`, then load a scenario. An MCP client can call `sp_ping({})` to check the loaded assembly, version and build stamp. Expect `engine=commander`, `assembly=SeaPowerAi.PlayerBridge`, `broker=SeaPowerAi.Adapter.Core.SurfaceCommandBroker` and `build.staleDll=false`. A menu ping confirms the plugin identity. The following checks require a loaded scenario.
+Start Sea Power, run `Check.bat`, then load a scenario. An MCP client can call `sp_ping({})` to check the loaded assembly, version and build stamp. Expect `engine=commander`, `assembly=SeaPowerAi.PlayerBridge`, `broker=SeaPowerAi.Adapter.Core.SurfaceCommandBroker` and `build.staleDll=false`. A menu ping confirms the plugin identity. The game's main object exists on the background scene, so `inGame` can be true at the menu. Check `sp_mission({})` for `inMission=true` and `sceneTransitionInProgress=false` before requesting a scenario snapshot. The following checks require a loaded scenario.
 
 1. Call `sp_commander_snapshot({})`. The response contains `context`, `writable`, a map from Commander actor IDs to numeric Skynet unit IDs in `unit_ids`, and the native `observation`. Use `sp_commander_snapshot({"unit_id":13})` to restrict the own-unit list to one ship after substituting its actual ID.
 2. Look up the actor's capabilities, formation role, settings and owned tasks. The ordinary `sp_units` and `sp_session_fleet` tools use the same owned roster. For opposing units use `sp_tracks`. Neither `all=1` nor a foreign unit ID reveals a hidden ship.
