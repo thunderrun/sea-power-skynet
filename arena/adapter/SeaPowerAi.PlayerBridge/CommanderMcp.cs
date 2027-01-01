@@ -12,6 +12,7 @@ using Newtonsoft.Json.Linq;
 using SeaPower;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
+using SeaPowerAi.PlayerBridge;
 
 namespace SeaPowerAi.Skynet;
 
@@ -26,6 +27,7 @@ internal sealed class CommanderMcp
     private static CommanderMcp? active;
     private static string? assemblyHash;
     internal static Func<bool>? PlayerAiActive;
+    internal static BepInEx.Logging.ManualLogSource? PluginLog;
     private readonly int world = SessionRegistry.WorldGeneration;
     private readonly NativePlayerObservationSource source;
     private readonly NativeSurfaceNavigation navigation;
@@ -33,7 +35,9 @@ internal sealed class CommanderMcp
     private readonly NativeCompanionOrders companion;
     private readonly NativeSurfaceEngagement engagement;
     private readonly NativeRadioIdentification radio;
-    private readonly NativeBattlefieldTelemetry telemetry;
+    private readonly NativeBattlefieldHooks events;
+    private readonly NativeJammingObservation? jamming;
+    private NativeReferenceBook? references;
     private readonly SurfaceCommandBroker broker;
     private readonly Queue<JObject> feedback = new Queue<JObject>();
     private readonly Dictionary<int,OwnUnitObservation> actors = new Dictionary<int,OwnUnitObservation>();
@@ -64,11 +68,17 @@ internal sealed class CommanderMcp
             companionIdentity:new CompanionMatchIdentity(), maximumCommandRate:SurfaceCommandBroker.MaximumCompanionSimulationRate,
             gameAssemblySha256:Verify(game)) { CollectClassificationDiagnostics=false };
         navigation = new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+        navigation.IsScenarioWaypoint=ScenarioWaypoints.Contains;
         controls = new NativePlatformControls(game,source);
         controls.Companion = companion = new NativeCompanionOrders(game,source);
         engagement = new NativeSurfaceEngagement(game,source,observeNativeEngagements:true);
         radio = new NativeRadioIdentification(game,source);
-        telemetry = new NativeBattlefieldTelemetry(game,source);
+        events = new NativeBattlefieldHooks(game,new NativeBattlefieldTelemetry(game,source),navigation,
+            dismiss:false,landings:new NativeLandingObservation(game,source),
+            takeoffs:new NativeTakeoffObservation(game,source),engagement:engagement);
+        if (PluginLog!=null) jamming = new NativeJammingObservation(source,PluginLog);
+        try { references = new NativeReferenceBook(game); }
+        catch (MissingMemberException) { Core.Log("Commander range reference unavailable"); }
         broker = new SurfaceCommandBroker(navigation,engagement,radio,controls);
     }
 
@@ -79,6 +89,8 @@ internal sealed class CommanderMcp
         if (old == null) return;
         try { old.broker.TryStop(out _); }
         catch (Exception e) { Core.Log("Commander cleanup: " + e.Message); }
+        old.events.Stop();
+        old.jamming?.Stop();
         old.source.Invalidate();
     }
 
@@ -130,6 +142,12 @@ internal sealed class CommanderMcp
             if (!navigation.TrySelectOwnedPlatform(capture.Observation!,companion.CanBootstrap))
                 throw new ApiException(409,"commander_no_actor","Waiting for an available player unit.",true);
             selected = true;
+            try
+            {
+                events.Start();
+                jamming?.Start();
+            }
+            catch { Reset(); throw; }
             capture = Capture(); // Selection changes the profile. Never admit against the initial picture.
         }
         var observation = capture.Observation!;
@@ -144,8 +162,13 @@ internal sealed class CommanderMcp
             navigation.ProjectCapabilities(observation);
             engagement.ProjectCapabilities(observation);
             radio.ProjectCapabilities(observation);
-            telemetry.Capture(observation,navigation);
+            events.Capture(observation);
+            jamming?.Project(observation);
             companion.Project(observation,navigation);
+            if (references!=null)
+                try { references.ProjectRanges(observation,source.ReferenceRevision); }
+                catch (Exception e) when (!(e is OutOfMemoryException))
+                { references=null; Core.Log("Commander range projection unavailable: " + e.GetType().Name); }
         }
         var error = ContractValidation.Observation(observation,true);
         if (error != null) throw new ApiException(409,"commander_invalid_observation",error,true);

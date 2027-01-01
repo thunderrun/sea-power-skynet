@@ -84,6 +84,11 @@ def verify(call, step):
             "Preview submitted a command")
     extra = get(route + "/rudder", {"angle": 0})["commander"]
     step()
+    course = get(route + "/course", dict(degrees=105, nm=20, clear=True))["commander"]
+    step()
+    waypoints = carrier_row().get("waypoint_queue") or []
+    require(any(point.get("source") == "commander" for point in waypoints),
+            "Commander route missing from the new navigation queue")
     deck = carrier_row()["tactical_state"]
     prior = {g["launch_id"] for g in deck["flight_deck"]["owned_pending"]}
     airframe, loadout = next((a["aircraft_id"], fit["loadout_id"])
@@ -99,8 +104,8 @@ def verify(call, step):
     require(any(group["launch_id"] not in prior and group.get("count") == 2
                 and group.get("aircraft_id") == airframe and group.get("loadout_id") == loadout
                 for group in pending), "No matching new launch queue entry")
-    receipts = [decoded, native, extra, launch]
-    require([r["operation"] for r in receipts] == ["native", "native", "skynet-extension", "native"],
+    receipts = [decoded, native, extra, course, launch]
+    require([r["operation"] for r in receipts] == ["native", "native", "skynet-extension", "native", "native"],
             "Unexpected command path")
     seen = set()
     events = get("/commander/feedback")["feedback"]
@@ -112,7 +117,7 @@ def verify(call, step):
         seen.add(key)
     return dict(engine=ping["assembly"], broker=BROKER, stamp=ping["build"]["stamp"],
                 own=len(units), actor=actor, speed_knots=speed, emcon=desired, feedback_ids=len(seen),
-                launch_queue=dict(aircraft_id=airframe, loadout_id=loadout, count=2),
+                navigation_confirmed=True, launch_queue=dict(aircraft_id=airframe, loadout_id=loadout, count=2),
                 stages=[r["stage_name"] for r in receipts], foreign_and_reserved_refused=True)
 
 

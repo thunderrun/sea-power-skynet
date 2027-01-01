@@ -59,12 +59,9 @@ internal sealed class NativeJammingObservation
         harmony.UnpatchSelf();
     }
 
-    private static NativeJammingObservation? ForSide(Taskforce side)
-    {
-        foreach(var observer in active)
-            if(!observer.observationFault&&ReferenceEquals(observer.source.ControlledSide,side))return observer;
-        return null;
-    }
+    // The panel and MCP can both subscribe to the player side. Deliver to
+    // each matching observer, regardless of which transport attached first.
+    private bool Observes(Taskforce side)=>!observationFault&&ReferenceEquals(source.ControlledSide,side);
 
     private void FailObservation(Exception error)
     {
@@ -82,7 +79,12 @@ internal sealed class NativeJammingObservation
     // clears the native working list at the beginning of the next pass.
     private static void CompletedSensorPass(Taskforce __instance)
     {
-        if(ForSide(__instance) is not { } observer)return;
+        foreach(var observer in active)
+            if(observer.Observes(__instance))RecordPass(observer,__instance);
+    }
+
+    private static void RecordPass(NativeJammingObservation observer,Taskforce __instance)
+    {
         try
         {
             observer.bearings.Clear();
@@ -127,7 +129,13 @@ internal sealed class NativeJammingObservation
     private static void EsmTrackPublished(ESM esm,Entity track)
     {
         var receiver=esm._homeObject;
-        if(receiver==null||receiver._taskforce is not { } side||receiver._ECMSystemsTryingToJamMe.Count==0||ForSide(side) is not { } observer)return;
+        if(receiver==null||receiver._taskforce is not { } side||receiver._ECMSystemsTryingToJamMe.Count==0)return;
+        foreach(var observer in active)
+            if(observer.Observes(side))RecordEmission(observer,receiver,side,track);
+    }
+
+    private static void RecordEmission(NativeJammingObservation observer,ObjectBase receiver,Taskforce side,Entity track)
+    {
         try
         {
             if(observer.source.OwnActorId(receiver)==null||receiver.PlottingTable is not { } receiverPlot||

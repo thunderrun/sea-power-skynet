@@ -108,11 +108,19 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(report["broker_verified"])
         self.assertNotIn("PRIVATE", json.dumps(report))
         self.assertIn("1/1 matched", html(report))
+        self.assertIn("1 rejected before submission", html(report))
+        with self.trace["opponent"].open("ab") as trace:
+            trace.write(lines({"event": "command_sent", "command": {"command_id": "OTHER"}}))
+        duplicate = analyze(self.folder, traces)
+        self.assertFalse(duplicate["broker_verified"])
+        self.assertEqual(duplicate["seats"]["opponent"]["broker"]["repeated_sends"], 1)
+        self.assertEqual(duplicate["seats"]["opponent"]["broker"]["unattributed"], 0)
         with self.trace["opponent"].open("ab") as trace:
             trace.write(lines({"command_id": "PRIVATE", "stage": 2}))
         report = analyze(self.folder, traces)
         self.assertFalse(report["broker_verified"])
         self.assertEqual(report["seats"]["player"]["broker"]["crossed"], 1)
+        self.assertEqual(report["seats"]["opponent"]["broker"]["unattributed"], 1)
 
     def test_report_escapes_game_and_model_text_and_does_not_award_a_timeout(self):
         report = write_report(self.folder)

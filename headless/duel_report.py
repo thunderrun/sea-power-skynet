@@ -37,6 +37,7 @@ class Trace:
         self.events, self.names, self.losses, self.objectives = Counter(), {}, {}, {}
         self.sequences, self.launches = set(), set()
         self.sent, self.responded, self.queued = set(), set(), set()
+        self.repeated_sends = 0
         self.samples = []
         self.degraded = False
 
@@ -53,7 +54,9 @@ class Trace:
                 elif "snapshot_sequence" in row and "own_units" in row:
                     self.observe(row)
                 elif row.get("event") == "command_sent":
-                    self.sent.add(row["command"]["command_id"])
+                    command_id = row["command"]["command_id"]
+                    self.repeated_sends += int(command_id in self.sent)
+                    self.sent.add(command_id)
                 elif row.get("command_id") and type(row.get("stage")) is int:
                     if row["stage"] == 2:
                         self.queued.add(row["command_id"])
@@ -173,10 +176,12 @@ def analyze(folder, traces=None):
         crossed = ids & (opposite.sent | opposite.queued | opposite.responded)
         audit = {"command_ids": len(ids), "matched": len(paired), "crossed": len(crossed),
                  "repeated_ids": sum(commands[side].values()) - len(ids),
-                 "missing_feedback": len(ids - paired), "unattributed": len(own.sent - ids),
+                 "repeated_sends": own.repeated_sends,
+                 "missing_feedback": len(ids - paired),
+                 "unattributed": len((own.sent | own.queued | own.responded) - ids),
                  "without_command_id": dict(no_id[side])}
         audit["verified"] = bool(ids) and not any(
-            audit[k] for k in ("crossed", "repeated_ids", "missing_feedback", "unattributed")
+            audit[k] for k in ("crossed", "repeated_ids", "repeated_sends", "missing_feedback", "unattributed")
         ) and not (set(no_id[side]) - {"rejected"})
         summary["seats"][side]["broker"] = audit
     summary["broker_verified"] = all(summary["seats"][side]["broker"]["verified"] for side in SIDES)
@@ -265,7 +270,16 @@ def html(summary, watching=False):
             audit += (f'<br>Broker feedback · {broker["matched"]}/{broker["command_ids"]} matched'
                       f' · {broker["crossed"]} on the other side')
             if broker["without_command_id"]:
-                audit += f'<br>{sum(broker["without_command_id"].values())} receipts without a command ID'
+                refused = broker["without_command_id"].get("rejected", 0)
+                unknown = sum(broker["without_command_id"].values()) - refused
+                if refused:
+                    audit += f'<br>{refused} rejected before submission'
+                if unknown:
+                    audit += f'<br>{unknown} other receipts without a command ID'
+            for field, label in (("repeated_sends", "repeated sends"), ("repeated_ids", "duplicated IDs"),
+                                 ("unattributed", "unattributed IDs")):
+                if broker.get(field):
+                    audit += f'<br>{broker[field]} {label}'
             if not broker["verified"] and not refresh:
                 audit += "<br>Command routing could not be verified."
         lost = "".join(f'<li>{stamp(v["time_s"])} · {escape(v["name"])}</li>' for v in trace["losses"])

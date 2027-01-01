@@ -125,6 +125,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {
         // One BepInEx entry point. A private duel never starts an HTTP listener.
         Skynet.Core.Assets=Path.Combine(UnityEngine.Application.streamingAssetsPath,"dsh-spmcp");
+        Skynet.CommanderMcp.PluginLog=Logger;
         if (!UnityEngine.Application.isBatchMode && Environment.GetEnvironmentVariable("SKYNET_ARENA")!="1")
         {
             Skynet.CommanderMcp.PlayerAiActive=()=>player.Active is {PlayerMode:true,Drained:false};
@@ -497,6 +498,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {
         Skynet.CommanderMcp.Reset();
         Skynet.CommanderMcp.PlayerAiActive=null;
+        Skynet.CommanderMcp.PluginLog=null;
         if(watchingScenes){SceneManager.sceneLoaded-=MissionSceneLoaded;SceneManager.sceneUnloaded-=MissionSceneUnloaded;}
         lock(linkActivation)gameClosing.Set();
         try{

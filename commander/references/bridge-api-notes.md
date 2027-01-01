@@ -1,6 +1,13 @@
 # Sea Power Bridge API Operational Notes & Gotchas
 
-Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`+) running on `http://127.0.0.1:19080`.
+Skynet 2 serves `http://127.0.0.1:19080` from Commander's `SeaPowerAi.PlayerBridge.dll`. The MCP tool names and the loopback address remain compatible with the original client.
+
+## Commander in Skynet 2
+
+- Check `GET /ping` for `engine=commander`, `broker=SeaPowerAi.Adapter.Core.SurfaceCommandBroker` and a matching build. Leave the in-game player AI off before issuing orders via MCP.
+- Use `sp_commander_snapshot` or `GET /commander` for the native picture and `unit_ids` mapping. Refresh after reloads or objective changes. Look up opposing tracks in `/tracks`. Ordinary unit queries are limited to the controlled roster.
+- A native `sp_commander_order` takes the current `context` and an `order` with an `actor_id` and numeric `kind`. The usual Skynet commands construct these envelopes for you. Keep the returned `command_id`. Read `sp_commander_feedback` and check the effect in a new observation. Never blindly replay a write after a timeout.
+- The older operational notes below describe the client conventions. Native availability, ownership and the broker’s refusal take precedence. In private duels the referee disables desktop HTTP and sends separate player reports to each side.
 
 ## 1. Response Envelope, Unit Health & Event Polling Discipline
 - Every HTTP JSON response uses the envelope:

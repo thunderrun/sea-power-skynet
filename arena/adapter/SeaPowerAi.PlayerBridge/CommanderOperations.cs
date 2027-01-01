@@ -88,7 +88,7 @@ public static partial class Api
         var members=Roster(session,actor);
         if (members!=null) order["formation_roster"]=members;
         var task=actor.OwnedTasks.FirstOrDefault(t=>t.Kind==CommandKind.Navigate &&
-            t.State is not (OwnedTaskState.Cancelled or OwnedTaskState.Completed));
+            t.State is OwnedTaskState.Admitted or OwnedTaskState.NativeRunning);
         if (task!=null)
         {
             order["target_task_id"]=task.TaskId;
@@ -198,12 +198,9 @@ public static partial class Api
             float knots=ReqFloat(req,"knots",0f);
             if (SafeFlag(unit,"air") ? knots<0 : knots>80)
                 throw new ApiException(400,"out_of_range","Speed outside this unit type's range.",false);
-            // Commander speed commands are nonnegative. An explicit reverse
-            // telegraph is a separate Skynet operation on supported hulls.
-            if (knots<0) return Local();
             var command=new JObject { ["kind"]=(int)CommandKind.SetSpeed, ["speed_knots"]=knots };
             if (actor.FormationControl==FormationControl.Leader) command["movement_scope"]=(int)MovementScope.Formation;
-            if (ReqBool(req,"detach",false) && actor.FormationControl==FormationControl.Follower) return Local();
+            if (ReqBool(req,"detach",false) && unit.Formation!=null) return Local();
             return Send(command,new JObject { ["knots"]=knots, ["detached"]=false });
         }
         if (op is "move" or "course")
