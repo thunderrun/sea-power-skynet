@@ -9,6 +9,12 @@ SETTINGS = configuration_root() / "setting.ini"
 TRACK_FIELDS = (
     "trackId", "objectId", "side", "reportedBy", "type", "class", "knownClass",
     "observedClass", "identified", "classified", "fresh", "live", "visual",
+    "mapVisible", "mapType", "name", "shipName", "displayName", "reportedName", "className",
+    "typeAbbreviation", "nation", "displayPosture", "trackStatus", "dormant", "destroyed",
+    "speedKts", "headingDeg", "courseDeg", "altitudeFeet", "altitudeMeters", "plottedAltitudeFeet",
+    "depthFeet", "depthBelowKeelFeet", "referenceUnitId", "rangeNm", "bearingDeg", "bearing",
+    "detectingSensors", "emissions", "signal", "detectedBy", "detectedSignatures",
+    "identification", "identificationText", "statusText", "hasReportedIdentity", "firstDetected", "lastDetected",
     "lat", "lon", "positionSource", "missionSeconds", "lastDetectedAgeSec",
     "updateEpoch", "detectionKind", "candidateCount", "candidatesTruncated",
     "intelPolicy", "suspicious",
@@ -47,7 +53,8 @@ def project(tool, reply):
             candidates = track.get("candidates")
             if isinstance(candidates, list):
                 row["candidates"] = [
-                    pick(item, ("classRef", "objectType")) for item in candidates if isinstance(item, dict)
+                    pick(item, ("classRef", "className", "typeAbbreviation", "objectType"))
+                    for item in candidates if isinstance(item, dict)
                 ]
             compact["tracks"].append(row)
     elif tool == "sp_session":

@@ -551,7 +551,7 @@ def t_validate_attack(args):
 
 
 def t_tracks(args):
-    return call("GET", "/tracks", None)
+    return call("GET", "/tracks?view=contact" if args.get("full_candidates") else "/tracks", None)
 
 
 TRACK_BRIEFS = TrackBriefs()
@@ -1872,7 +1872,7 @@ TOOLS = [
     },
     {
         "name": "sp_vertical_state",
-        "description": "Read-only altitude and depth state of one unit, plus which vertical commands that unit actually accepts. For a submarine: submerged / below-periscope / emergency-surface flags, battery charge, mast states, and the hull's own preset depth table in feet. For an aircraft or helicopter: desiredAltitudeFeet/Meters and preset altitudes in both raw Unity units and converted feet/meters. Also returns the legal height_state names for sp_move / sp_set_course.",
+        "description": "Read vertical state, available commands and height_state values. Own ships and submarines include depthBelowKeelFeet. Submarines also include depthFeet, battery, masts and hull presets. Aircraft and helicopters report altitudeFeet and their desired and preset altitudes.",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_vertical_read,
     },
@@ -1895,8 +1895,10 @@ TOOLS = [
     },
     {
         "name": "sp_tracks",
-        "description": "Every contact plotted by the player's side (sourced preferentially from Globals._playerTaskforce.PlottingTable so track IDs match the player HUD 1:1): track id, side, class, identification state, freshness, tableSource ('player_taskforce' or 'unit'), tableFrom (null for taskforce table or integer unit id), and the object_id it maps to. Use it to resolve a track number seen in the game UI.",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "Read the player plot by HUD track ID. Includes estimated position, identification, visible name and nation, displayed speedKts and true courseDeg, altitudeFeet, depthFeet or depthBelowKeelFeet, sensor reports, emissions and range from a selected own unit where available. Check trackStatus and freshness before acting. objectId is only supplied for an identified and classified track.",
+        "inputSchema": {"type": "object", "properties": {
+            "full_candidates": {"type": "boolean", "description": "Include every candidate class on the plot. Normal polling returns up to 32 per contact."}
+        }},
         "handler": t_tracks,
     },
     {
@@ -3418,9 +3420,9 @@ TOOLS = [
     {
         "name": "sp_mission_zones",
         "description": (
-            "Read-only: list mission off-map aircraft recoveryPoints (Return Zones) and authored "
-            "mapZones (deployment/patrol/spawn tactical zones with coordinates, radiusNm, polygon points, "
-            "and domain allow flags), filtered by player visibility unless reveal_foreign.on is enabled."
+            "Read off-map aircraft recoveryPoints (Return Zones), visible mapPoints and mapZones. "
+            "Includes deployment, patrol and spawn zones plus active MissionArea circles for objectives "
+            "such as disengagement. Use label, lat, lon, radiusNm or polygon points. Recheck when objectives change."
         ),
         "inputSchema": {"type": "object", "properties": {}, "required": []},
         "handler": t_mission_zones,

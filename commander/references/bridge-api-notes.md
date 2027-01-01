@@ -12,6 +12,9 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 - Prefer `GET /mission` → `missionSeconds` for the current session clock. On an older bridge, compare the time on a player track with the event log. The legacy `elapsedSeconds` can include earlier attempts. Verify the mission timer separately after loading a mid-mission save.
 - Unit IDs and track IDs change whenever a save is loaded or a mission restarts — never hardcode IDs across sessions.
 - **Track Filtering Traps (`GET /tracks`)**:
+  - Player-visible contacts expose `trackStatus`, `displayPosture`, `displayName`, `name`, `shipName`, `nation`, `className` and `typeAbbreviation` as the game reveals them. An unidentified track can already have a hostile map symbol. Check both the contact and the event log before engaging.
+  - Read `speedKts` and `courseDeg` (`headingDeg` is the same true course) from the map vector. It can include TMA or shared reports. A stopped contact has no course. Bearing-only, dormant and destroyed tracks have no live motion readout. `referenceUnitId`, `rangeNm` and `bearingDeg` use the selected own unit and the plotted position.
+  - The panel supplies `altitudeFeet`, `altitudeMeters`, `depthFeet` or `depthBelowKeelFeet` as appropriate. `plottedAltitudeFeet` is the separate map estimate. `detectedBy` groups sensors and detection ages by observer. `emissions`, `signal` and `detectedSignatures` describe observed signals. Request `GET /tracks?view=contact` or `sp_tracks(full_candidates=true)` for the complete candidate list.
   - A track number alone does not establish allegiance. Keep friendly classifications from the player log. Older builds labeled allied UK06 transports and helicopters as Enemy. Treat conflicts as protected until resolved. The corrected bridge reports allied tracks as Friendly.
   - Passive bearing-only sonar contacts have `lat: null, lon: null`. Always guard distance functions against `None` before computing ranges!
   - Dead or cached land ghosts report `detectedTrackHasComponent: false` and `selfCached: true` on `GET /tracks` — filter those out when selecting live bombardment or strike targets (keep them only when inspecting historical plots).
@@ -41,7 +44,7 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
   - Check `enemyLosses`, `playerUnits` and `alliedUnits` separately. A single row can represent multiple aircraft. Sum the `count` values for destroyed units and report damaged units separately. A hit in the event log alone cannot confirm a sinking.
 - **Mission Recovery Points & Authored Map Zones (`GET /mission`, `GET /mission/zones`)**:
   - `GET /mission` includes `recoveryPoints` (always a JSON array `[]` when out of mission): each entry exposes `id`, `label`, `side`, `lat`, `lon`, `altitudeMeters`, `radiusNm`, `campaignAirbaseId`, and `allowedForPlayer`. Filtered to the player's taskforce (`allowedForPlayer == true`) unless `IntelRevealEnabled` is active.
-  - `GET /mission/zones` (GET only; 405 on non-GET) returns `{inMission, revealSwitch, recoveryPointCount, recoveryPoints, mapZoneCount, mapZones}`. Each `mapZones` entry exposes `section`, `key`, `name`, `label`, `zoneType` (`"Deployment"`, `"Patrol"`, `"Spawn"`), `shape`, `side`, `lat`, `lon`, `radiusNm`, `points[]`, `allowVessels`, `allowSubmarines`, `allowAircraft`, `allowHelicopters`, and `allowLandUnits` (filtered to player/neutral/empty sides when `ShowInMission == true` unless `revealSwitch` is `true`).
+  - Recheck `GET /mission/zones` or `python -X utf8 commander/scripts/sp_ops.py zones` whenever objectives change. `mapZones` includes deployment, patrol and spawn zones plus visible `MissionArea` circles that can appear during play. Use the objective `label`, center `lat` and `lon`, and `radiusNm` for withdrawal. Polygon zones use `points[]`. Live markers have no deployment permissions. `mapPoints` lists visible point markers separately. `recoveryPoints` contains aircraft return zones.
 
 ## 3. Movement, Waypoints, and Surface Steering
 - **`move`, `course`, and `speed` Atomic Clear & Detach**:
@@ -131,6 +134,7 @@ Verified against `dsh-seapower-mcp` (`SeaPowerAgentBridge.dll`, commit `9547837`
 
 ## 8. Submarine Operations, Wire-Guided Torpedoes & Countermeasures
 - **Submarine Telemetry (`GET /units/{id}/sub`)**:
+  - `depthFeet` is immersion. `depthBelowKeelFeet` is water beneath the keel. Both appear in the `sub` object, `/vertical` and own submarine rows. Surface ships also have `depthBelowKeelFeet`. `altitudeFeet` is signed and negative underwater.
   - Exposes `altitude`, `cavitationOnsetKts`, `cavitationForbidden`, `isCavitating`, `noise`, `wiresInUse`, `hasFreeWire`, `wireSpeedLimitKnots`, `currentPresetDepth`, and `raisedMastsCount`.
   - Use `GET /units/{id}/vertical` to read the hull's exact `presetDepthsFeet` (`0..6`) and `POST /units/{id}/vertical {"mode": "preset_depth", "preset": P, "update_waypoints": true}` to dive safely. Avoid raw `mode: "depth"` near or above crush depth.
 - **Wire-Guided Torpedo Speed Cap & Cutting Wires (`POST /units/{id}/cut_wires`)**:

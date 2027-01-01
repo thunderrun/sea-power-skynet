@@ -1741,9 +1741,34 @@ namespace SeaPowerAgentBridge
             else
             {
                 o["positionSource"] = "truth";
+                AppendOwnVerticalReadout(u, o);
             }
             Extensions.AppendUnitHealthSummary(u, o, posAllowed);
             return o;
+        }
+
+        // Same values as ObjectDepthBelowKeelViewModel and ObjectSubmarineDepthViewModel.
+        // The caller decides visibility. A submarine's signed Altitude is already in feet.
+        internal static JToken DepthBelowKeelFeet(ObjectBase u)
+        {
+            Vessel vessel = u as Vessel;
+            if (vessel != null && vessel.VP != null)
+                return SafeNum(0f - vessel.TerrainHeightInFeet - vessel.VP._centerToKeelDistFeet);
+            Submarine sub = u as Submarine;
+            if (sub != null && sub.SP != null && sub.Altitude != null)
+                return SafeNum(0f - sub.TerrainHeightInFeet + sub.Altitude.Value - sub.SP._centerToKeelDistFeet);
+            return JValue.CreateNull();
+        }
+
+        private static void AppendOwnVerticalReadout(ObjectBase u, JObject row)
+        {
+            if (!SafeFlag(u, "mine") || SafeFlag(u, "destroyed")) return;
+            if (u is Vessel || u is Submarine)
+                row["depthBelowKeelFeet"] = DepthBelowKeelFeet(u);
+            if (u is Submarine || SafeFlag(u, "air"))
+                row["altitudeFeet"] = row["altitude"];
+            if (u is Submarine)
+                row["depthFeet"] = u.Altitude == null ? JValue.CreateNull() : SafeNum(-u.Altitude.Value);
         }
 
         // B14: InsertEngageTask returning normally does NOT mean the game fired anything.
@@ -4345,7 +4370,7 @@ private static bool IsRefused(JToken result)
                     o["preset"] = preset;
                     o["updateWaypoints"] = upd;
                     o["feet"] = SafeNum(feet);
-                    o["desiredAltitudeUnitNote"] = "DesiredAltitude is NOT metres on this path: setPresetDepth writes -(feet * <preset scale factor>), a fixed multiplier that is documented but deliberately not repeated in code (C53). Measured on a 091G: 100 ft -> -0.454, 240 ft -> -1.089, 1120 ft -> -5.08, i.e. the same numbers divided by the factor. Never compare it with altitude (metres) or with a value written by mode=depth; 'feet' is the authority here";
+                    o["desiredAltitudeUnitNote"] = "The preset command uses Unity height units for DesiredAltitude. Read 'feet' for the selected preset and GET /units/{id}/vertical depthFeet for the current depth.";
                 }
                 else if (vmode == "preset_height")
                 {
@@ -4844,6 +4869,7 @@ private static bool IsRefused(JToken result)
             o["readPath"] = "ObjectBase.Altitude / DesiredAltitude + type specific parameters";
 
             o["altitude"] = SafeNum(Rx(u, "Altitude"));
+            AppendOwnVerticalReadout(u, o);
             o["desiredAltitude"] = SafeNum(Rx(u, "DesiredAltitude"));
 
             bool isSub = u is SeaPower.Submarine;
@@ -4989,8 +5015,9 @@ private static bool IsRefused(JToken result)
 
             JObject s = new JObject();
             s["altitude"] = SafeNum(Rx(sub, "Altitude"));
+            AppendOwnVerticalReadout(sub, s);
             s["desiredAltitude"] = SafeNum(Rx(sub, "DesiredAltitude"));
-            s["verticalCoordinateNote"] = "Altitude is metres and negative when deeper. DesiredAltitude is negative when deeper too, but its SCALE depends on who wrote it: mode=depth stores -metres (measured 20..110 m exact), preset_depth stores -(feet * <preset scale factor>) (measured 100 ft -> -0.454), so the two are not comparable. See docs\\VERTICAL_DEPTH_UNITS.md";
+            s["verticalCoordinateNote"] = "Altitude is signed feet. depthFeet is the displayed depth and depthBelowKeelFeet is the water beneath the keel. DesiredAltitude is a separate raw command value.";
         s["desiredAltitudeMixedScaleWarning"] = "do not compare DesiredAltitude against altitude, and do not compare values written by different vertical modes; only the response of the call that wrote it knows the unit";
         s["depthAdvice"] = "measured on 091G (2026-11-01): mode=depth kept 20..110 m exactly, and every order of 120 m or more was replaced by one fixed deep value that is past the hull's crush depth, after which the boat kept sinking and depth orders stopped working. Keep depth orders well under whichever preset the hull offers, prefer preset_depth, and never send a depth order you have not first read back from this probe.";
 
@@ -5451,9 +5478,8 @@ private static bool IsRefused(JToken result)
         {
             string scope = FilterValue(query, "scope");
             bool allTables = scope == "all";
-            // 2: view=contact swaps the raw plotting-table row for the projection the player can
-            // actually see (PositionEstimate / bearing fan / confidence-as-is). Opt-in on purpose:
-            // the default shape is what every existing test and caller already reads.
+            // Both views show the player plot. Detailed reads also include every
+            // candidate class, which can number in the hundreds for a new track.
             string view = FilterValue(query, "view");
             if (!string.IsNullOrEmpty(view) && view != "contact")
                 throw new ApiException(400, "bad_value",
@@ -5480,7 +5506,7 @@ private static bool IsRefused(JToken result)
 
             if (playerTable != null)
             {
-                CollectPlottingTableTracks(items, seen, playerTable, null);
+                CollectPlottingTableTracks(items, seen, playerTable, null, contactView);
             }
 
             if (allTables || playerTable == null)
@@ -5495,7 +5521,7 @@ private static bool IsRefused(JToken result)
                     try { pt = o.PlottingTable; } catch (Exception) { }
                     if (pt == null || pt == playerTable) continue;
 
-                    CollectPlottingTableTracks(items, seen, pt, o);
+                    CollectPlottingTableTracks(items, seen, pt, o, contactView);
                 }
             }
 
@@ -5514,7 +5540,6 @@ private static bool IsRefused(JToken result)
             // ObjectBase.Position, and they are nullable so "bearing only" is expressible at all.
             // Before this a track row carried no position keys, so "unknown" and "not reported"
             // were the same shape to a caller.
-            ContactView.Decorate(trackList);
             JObject trackAudit = TrackScope.Apply(trackList);
             res["tracks"] = trackList;
             res["worldGeneration"] = SessionRegistry.WorldGeneration;
@@ -5597,7 +5622,7 @@ private static bool IsRefused(JToken result)
             catch (Exception) { return null; }
         }
 
-        private static void CollectPlottingTableTracks(List<object> items, HashSet<int> seen, PlottingTable pt, ObjectBase from)
+        private static void CollectPlottingTableTracks(List<object> items, HashSet<int> seen, PlottingTable pt, ObjectBase from, bool fullCandidates)
         {
             if (pt == null) return;
             System.Collections.IEnumerable vs = null;
@@ -5609,12 +5634,12 @@ private static bool IsRefused(JToken result)
             if (vs != null)
             {
                 foreach (object raw in vs)
-                    AddTrack(items, seen, raw as Vehicle, from);
+                    AddTrack(items, seen, raw as Vehicle, from, fullCandidates);
             }
             if (local != null)
             {
                 foreach (System.Collections.DictionaryEntry e in local)
-                    AddTrack(items, seen, e.Value as Vehicle, from);
+                    AddTrack(items, seen, e.Value as Vehicle, from, fullCandidates);
             }
         }
 
@@ -5639,7 +5664,7 @@ private static bool IsRefused(JToken result)
             catch (Exception) { return "Unknown"; }
         }
 
-        private static void AddTrack(List<object> items, HashSet<int> seen, Vehicle v, ObjectBase from)
+        private static void AddTrack(List<object> items, HashSet<int> seen, Vehicle v, ObjectBase from, bool fullCandidates)
         {
             if (v == null) return;
 
@@ -5678,6 +5703,9 @@ private static bool IsRefused(JToken result)
 
             ObjectBase det = Member(v, "Object") as ObjectBase;
             if (det != null) t["objectId"] = det.UniqueID;
+            // Use the exact table entry we selected. Local and taskforce track numbers
+            // can collide, and a second search by ID could join a different contact.
+            t.Merge(ContactView.From(v, "trackId", fullCandidates));
             items.Add(t);
         }
 

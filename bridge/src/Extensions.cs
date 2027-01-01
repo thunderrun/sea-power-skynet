@@ -424,29 +424,79 @@ namespace SeaPowerAgentBridge
                 ? Singleton<SceneCreator>.Instance.MissionIni
                 : null;
 
-            if (!inMission || missionIni == null)
-            {
-                JObject empty = new JObject();
-                empty["inMission"] = inMission;
-                empty["revealSwitch"] = reveal;
-                empty["recoveryPointCount"] = 0;
-                empty["recoveryPoints"] = new JArray();
-                empty["mapZoneCount"] = 0;
-                empty["mapZones"] = new JArray();
-                return empty;
-            }
-
             JArray recoveryPoints = BuildRecoveryPointsArray(missionIni, true);
             JArray mapZones = BuildMapZonesArray(missionIni, reveal);
+            JArray mapPoints = new JArray();
+            if (inMission)
+            {
+                MissionManager manager = Singleton<MissionManager>.Instance;
+                AppendMissionOverlays(manager.OnMapAreas, manager.OnMapPoints, mapZones, mapPoints);
+            }
 
             JObject o = new JObject();
-            o["inMission"] = true;
+            o["inMission"] = inMission;
             o["revealSwitch"] = reveal;
             o["recoveryPointCount"] = recoveryPoints.Count;
             o["recoveryPoints"] = recoveryPoints;
             o["mapZoneCount"] = mapZones.Count;
             o["mapZones"] = mapZones;
+            o["mapPointCount"] = mapPoints.Count;
+            o["mapPoints"] = mapPoints;
             return o;
+        }
+
+        // SceneMapViewModel adds these live markers separately from authored [Zones].
+        // MissionManager updates visibility and position as objectives unlock or move.
+        // Read the displayed snapshot only, never resolve an anchor or inspect a trigger.
+        private static void AppendMissionOverlays(
+            IEnumerable<OnMapAreaViewModel> areas, IEnumerable<OnMapPointViewModel> points,
+            JArray mapZones, JArray mapPoints)
+        {
+            if (areas != null)
+            {
+                foreach (OnMapAreaViewModel area in areas)
+                {
+                    if (area == null || !area.Visible || !area.IsEnabled || !area.VisibleForCurrentSide) continue;
+                    JObject zone = MapOverlayPosition(area.Position, area.Label);
+                    if (zone == null) continue;
+                    // SceneCreator stores both action and condition radii in Unity distances.
+                    float radiusNm = Seapower.Length.FromUnity(area.Radius).InNauticalMiles;
+                    if (float.IsNaN(radiusNm) || float.IsInfinity(radiusNm) || radiusNm < 0) continue;
+                    zone["source"] = "OnMapAreas";
+                    zone["zoneType"] = "MissionArea";
+                    zone["shape"] = "Circle";
+                    zone["radiusNm"] = Math.Round((double)radiusNm, 4);
+                    zone["points"] = new JArray();
+                    zone["name"] = zone["label"];
+                    // These markers carry no editor section, ownership or deployment permissions.
+                    zone["section"] = NullTok();
+                    zone["key"] = NullTok();
+                    zone["side"] = NullTok();
+                    zone["allowVessels"] = NullTok();
+                    zone["allowSubmarines"] = NullTok();
+                    zone["allowAircraft"] = NullTok();
+                    zone["allowHelicopters"] = NullTok();
+                    zone["allowLandUnits"] = NullTok();
+                    mapZones.Add(zone);
+                }
+            }
+            if (points == null) return;
+            foreach (OnMapPointViewModel point in points)
+            {
+                if (point == null || !point.Visible) continue;
+                JObject marker = MapOverlayPosition(point.Position, point.Label);
+                if (marker != null) mapPoints.Add(marker);
+            }
+        }
+
+        private static JObject MapOverlayPosition(GeoPosition pos, string label)
+        {
+            if (!(Math.Abs(pos.Latitude) <= 90 && Math.Abs(pos.Longitude) <= 180)) return null;
+            JObject marker = new JObject();
+            marker["lat"] = Math.Round(pos.Latitude, 6);
+            marker["lon"] = Math.Round(pos.Longitude, 6);
+            marker["label"] = Tok(CleanText(label));
+            return marker;
         }
 
         private static JArray BuildMapZonesArray(IniHandler missionIni, bool reveal)

@@ -6,6 +6,7 @@ strictly from the player task-force plotting table (GET /tracks).
 
 Usage:
   python sp_ops.py status   [--base URL] [--flagship ID] [--no-auto-ack]
+  python sp_ops.py zones    [--base URL]
   python sp_ops.py decks    [--base URL]
   python sp_ops.py campaign [--base URL]
   python sp_ops.py campaign-repair --ship SHIP [--validate-only] [--base URL]
@@ -30,6 +31,12 @@ DEFAULT_BASE = "http://127.0.0.1:19080"
 DEFAULT_STATE = os.path.join(tempfile.gettempdir(), "seapower_tactical_watch_state.json")
 SHIP_SERVICE_PATHS = {"campaign-repair": "/campaign/repair", "campaign-rearm": "/campaign/rearm"}
 DISCRETE_COMPRESSIONS = (1, 2, 5, 10, 20, 50, 100)
+DEPTH_FIELDS = (("depthFeet", "depth=%.0fft"), ("depthBelowKeelFeet", "keel=%.0fft"))
+TRACK_FIELDS = (
+    ("name", "name=%s"), ("className", "class=%s"), ("nation", "nation=%s"),
+    ("displayPosture", "posture=%s"), ("trackStatus", "status=%s"),
+    ("courseDeg", "crs=%03.0f"), ("speedKts", "spd=%.1fkt"), ("altitudeFeet", "alt=%.0fft"),
+) + DEPTH_FIELDS
 
 
 def snap_compression(value):
@@ -165,6 +172,17 @@ def read_debrief(base):
     data = response.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("debriefOpen"), bool):
         raise RuntimeError("Invalid /mission/debrief response: expected a boolean debriefOpen")
+    return data
+
+
+def read_zones(base):
+    """Return the full player map, including live objective areas and map points."""
+    response = req(base, "GET", "/mission/zones")
+    if not response.get("ok"):
+        raise RuntimeError("Cannot read /mission/zones: %s" % (response.get("error") or response))
+    data = response.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("mapZones"), list):
+        raise RuntimeError("Invalid /mission/zones response: expected a mapZones array")
     return data
 
 
@@ -332,6 +350,11 @@ def cmd_decks(base):
                     tk.get("label"), tk.get("aircraftType"), tk.get("cancelled"), tk.get("isRTB"), info[:70]))
 
 
+def status_fields(row, fields):
+    """Keep zero readings distinct from values missing from the player picture."""
+    return "".join(" " + fmt % row[key] for key, fmt in fields if row.get(key) is not None)
+
+
 def cmd_status(base, flagship_id=None, auto_ack=True, state_file=DEFAULT_STATE):
     if auto_ack:
         acks = ack_non_choice_popups(base)
@@ -389,10 +412,10 @@ def cmd_status(base, flagship_id=None, auto_ack=True, state_file=DEFAULT_STATE):
         if s.get("immobile") or (det.get("orderText") == "Drifting"):
             flags.append("DRIFTING")
         hlth = (" [" + " ".join(flags) + "]") if flags else ""
-        print("  %4d %-18s (%-10s) pos=(%.3f,%.3f) hdg=%3.0f spd=%4.1f%s ord=%s" % (
+        print("  %4d %-18s (%-10s) pos=(%.3f,%.3f) hdg=%3.0f spd=%4.1f%s%s ord=%s" % (
             s["id"], s.get("name", "?"), s.get("className", "?"),
             s.get("lat") or 0, s.get("lon") or 0, s.get("heading") or 0, s.get("speedKts") or 0,
-            hlth, det.get("orderText")))
+            status_fields({**s, **det}, DEPTH_FIELDS), hlth, det.get("orderText")))
 
     live_airs = [a for a in airs if not a.get("destroyed")]
     print("\nOWN AIRCRAFT (%d live):" % len(live_airs))
@@ -433,14 +456,14 @@ def cmd_status(base, flagship_id=None, auto_ack=True, state_file=DEFAULT_STATE):
         rows.append((d_nm if d_nm is not None else 9999.0, brg, t))
     rows.sort(key=lambda x: x[0])
     for d_nm, brg, t in rows:
-        print("  T%-5d side=%-7s id=%-5s cls=%-18s kind=%-12s %5.1fnm@%03.0f pos=(%s,%s) fresh=%-5s live=%s" % (
+        print("  T%-5d side=%-7s id=%-5s cls=%-18s kind=%-12s %5.1fnm@%03.0f pos=(%s,%s) fresh=%-5s live=%s%s" % (
             t["trackId"], t.get("side"), t.get("identified"),
             str(t.get("class") or t.get("observedClass") or "-")[:18],
             t.get("knownClass") or t.get("detectionKind") or "?",
             d_nm if d_nm < 9000 else -1, brg or 0,
             ("%.3f" % t["lat"]) if t.get("lat") is not None else "?",
             ("%.3f" % t["lon"]) if t.get("lon") is not None else "?",
-            t.get("fresh"), t.get("live")))
+            t.get("fresh"), t.get("live"), status_fields(t, TRACK_FIELDS)))
 
     print("\nRECENT EVENTS:")
     for e in ev[-10:]:
@@ -529,7 +552,7 @@ def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
 def main():
     p = argparse.ArgumentParser(description="Zero-cheat Sea Power tactical status & deck CLI")
     p.add_argument("cmd", nargs="?", default="status",
-                   choices=["status", "decks", "campaign", *SHIP_SERVICE_PATHS, "ack", "watch", "debrief", "exit-debrief"])
+                   choices=["status", "zones", "decks", "campaign", *SHIP_SERVICE_PATHS, "ack", "watch", "debrief", "exit-debrief"])
     p.add_argument("seconds", nargs="?", type=int, help="Watch duration in seconds (for 'watch', default 45)")
     p.add_argument("--base", default=DEFAULT_BASE, help="Bridge base URL")
     p.add_argument("--ship", action="append", help="One campaign instanceId or unique exact hull name for repair or rearm")
@@ -553,10 +576,12 @@ def main():
         cmd_campaign(args.base)
     elif args.cmd == "ack":
         print(json.dumps(ack_non_choice_popups(args.base)))
-    elif args.cmd == "debrief" or args.cmd in SHIP_SERVICE_PATHS:
+    elif args.cmd in ("debrief", "zones") or args.cmd in SHIP_SERVICE_PATHS:
         try:
             if args.cmd == "debrief":
                 data = read_debrief(args.base)
+            elif args.cmd == "zones":
+                data = read_zones(args.base)
             else:
                 data = service_ship(args.base, args.cmd, args.ship[0], args.validate_only)
         except (RuntimeError, OSError, json.JSONDecodeError) as exc:

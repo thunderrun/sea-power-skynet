@@ -219,13 +219,15 @@ class BridgeOffmapRtbAndZonesSourceTests(unittest.TestCase):
             self.ext_src[zones_start:zones_start + 40 + next_method.start()]
             if next_method else self.ext_src[zones_start:]
         )
-        # Empty 200 payload when !inMission or MissionIni == null
+        # Authored and live markers use the same response shape, even outside a mission.
         self.assertIn('"inMission"', zones_fn)
         self.assertIn('"revealSwitch"', zones_fn)
         self.assertIn('"recoveryPointCount"', zones_fn)
         self.assertIn('"recoveryPoints"', zones_fn)
         self.assertIn('"mapZoneCount"', zones_fn)
         self.assertIn('"mapZones"', zones_fn)
+        self.assertIn('"mapPointCount"', zones_fn)
+        self.assertIn('"mapPoints"', zones_fn)
 
         # IDisposable MissionEditorMapZoneItem safety, HasCenterPosition guard, and InvariantCulture RadiusNm parse
         self.assertIn("MissionEditorMapZoneItem", self.ext_src)

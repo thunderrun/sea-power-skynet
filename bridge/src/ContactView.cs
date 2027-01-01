@@ -29,25 +29,18 @@
 //
 // 刻意回避的坑（都有实测记录）
 // ----------------------------
-// * 不调 Epoch.ToLive()：它背后是 EpochClock.CurrentGen，research/PROBE_FINDINGS.md
-//   附录 B.4 记录反射读该成员会卡主线程 20s+。这里只用 Vehicle 上已经 live 化的
-//   float 缓存（InitialDetectionEpoch / _detTrackEpochLive / _detTrackMaxAge）以及
-//   GameTime.missionSessionTime，并把这一点写进 notes，让调用方能看见口径。
+// * 观测年龄使用 Vehicle 的 live 缓存，不反射读取 EpochClock。传感器报告
+//   由游戏的 BaseVehicleViewModel 生成，不创建会改动 ECS 的 VehicleInfoViewModel。
 // * 不枚举 Unity.Entities.World.All（同一张表：死锁 20s）。只读
 //   World.DefaultGameObjectInjectionWorld 这个静态属性（auto-property，纯字段读）。
 // * 不读 SeapowerUI 里的 ErrorEllipseViewModel / BearingFanViewModel：那两个类型在
 //   Managed 下没有单独可引用的程序集入口，且是 Noesis 视图对象（视图线程口径未验证）。
 //   §9.2 要求的误差与方位都从 ECS 组件/Vehicle 原生数据取，不绕 UI。
 //
-// 没接线的部分（本文件不假装做了）
+// 接触信息与坐标
 // --------------------------------
-// * 速度/航向：Vehicle.Velocity / UnityVelocityVector 的赋值来源与 UI 显示条件都还没
-//   追溯清楚，§9.2 明确"不能因它位于 Vehicle 就认定是安全估计值"，所以 speedKts /
-//   headingDeg 恒为 null + motionNote，等来源口径确认后再接。
-// * 高度：Vehicle.Altitude 是 Nullable<SourcedProperty<PointEstimate>>，本轮没追溯，
-//   不输出（也就不可能误当真值）。
-// * DetectedSignature 的位匹配（SignaturesViewModel 那套 Combine/ILookup）没有重做：
-//   候选只按 ClassInformation 位集合给出，不做"检测特征 vs 候选特征"的配对打分。
+// * 玩家接触面板及地图的字段见 ContactDisplay.cs。
+// * DetectedSignature 按界面显示的族分组。候选来自 ClassInformation，不推算概率。
 // * Unity 坐标 -> 经纬度：游戏里没有 public 的 localV3ToLongLat，MapUnits.InverseWorld
 //   是桥接私有的，ContactView 调不到。这里不需要它 —— 经纬度直接从
 //   PositionEstimate.Item1（GeoPosition）取；KnownUnityPosition 只作为附带审计字段输出。
@@ -79,15 +72,14 @@ namespace SeaPowerAgentBridge
         // 与 TrackScope 保持同一套错因字符串，方便 /tracks 的调用方统一处理。
         private const string OffThreadMessage = "contact projection must run on the game's main thread";
 
-        // 原生 SignaturesViewModel 用 MAX_CLASSES_SHOWN 截断候选；那个常量的值没读到，
-        // 这里给一个自己的上限并如实上报 truncated，避免把"我们截了"说成"游戏只有这么多"。
+        // Keep routine polling compact. The detailed contact view has no candidate cap.
         private const int MaxCandidates = 32;
         private const int MaxNotes = 48;
 
         private const string CanaryText =
             "No ObjectBase.Position, Object.transform.position, Vehicle.RealUnityPosition or " +
-            "TrackComponent.TrueTargetPosition is read by ContactView. Every value below comes from " +
-            "the player-side plotting table (SeaPower.Vehicle) or from a component of that contact.";
+            "TrackComponent.TrueTargetPosition is read by ContactView. Positions come from plotted estimates. " +
+            "Contact readouts mirror the player map and contact panel.";
 
         private const string ErrorUnitsNote =
             "PositionEigpairs is copied raw (MajorAxis/MajorStdDev/MinorAxis/MinorStdDev). " +
@@ -99,10 +91,6 @@ namespace SeaPowerAgentBridge
             "UI Confidence property unchanged, so the display scale is uncalibrated. It is NOT 'the " +
             "probability this is the right model' and Suspicion is a different field.";
 
-        private const string MotionNote =
-            "speedKts/headingDeg are null on purpose: no velocity field of the contact has a confirmed " +
-            "observation-only provenance yet, and §9.2 forbids filling them from the real object state.";
-
         private const string BearingNote =
             "Bearing-only contact: TryGetLatestBearingTrack returned a fan. The fan origin is withheld on " +
             "purpose (it can be another platform's own position) and FanInfo.RangeMeters is the fan's " +
@@ -113,12 +101,12 @@ namespace SeaPowerAgentBridge
         // ------------------------------------------------------------------
 
         /// <summary>单条接触投影。trackIdField 是输出里承载航迹号的字段名（默认 "trackId"）。</summary>
-        internal static JObject From(Vehicle v, string trackIdField)
+        internal static JObject From(Vehicle v, string trackIdField, bool fullCandidates = false)
         {
             if (!Core.IsMain) throw new ApiException(500, "off_main_thread", OffThreadMessage, false);
             if (v == null) throw new ApiException(400, "bad_request", "ContactView.From needs a non-null SeaPower.Vehicle", false);
             List<string> notes = new List<string>();
-            JObject o = Build(v, trackIdField, notes);
+            JObject o = Build(v, trackIdField, notes, fullCandidates);
             AttachFooter(o, notes);
             return o;
         }
@@ -225,7 +213,7 @@ namespace SeaPowerAgentBridge
         // 投影主体
         // ------------------------------------------------------------------
 
-        private static JObject Build(Vehicle v, string trackIdField, List<string> notes)
+        private static JObject Build(Vehicle v, string trackIdField, List<string> notes, bool fullCandidates = false)
         {
             JObject o = new JObject();
             string field = (trackIdField == null || trackIdField.Length == 0) ? "trackId" : trackIdField;
@@ -267,8 +255,7 @@ namespace SeaPowerAgentBridge
             o["live"] = BoolToken(live);
             o["timeBasis"] = new JValue(
                 "ages are SeaPower.GameTime.missionSessionTime minus the Vehicle's already-live float " +
-                "caches; SeaPower.Epoch.ToLive() is deliberately not called (EpochClock.CurrentGen is a " +
-                "known main-thread trap). Live-normalisation of the two caches is assumed, not verified.");
+                "caches. Sensor detection ages come from the game's contact information panel.");
 
             // ---- 位置 ----
             PositionRead pos = ReadPosition(v, fresh, selfCached, notes);
@@ -363,7 +350,7 @@ namespace SeaPowerAgentBridge
                 int emitted = 0;
                 bool truncated = false;
                 string known = "unknown";
-                JArray candidates = ReadCandidates(ci, notes, out emitted, out truncated, out known);
+                JArray candidates = ReadCandidates(ci, notes, out emitted, out truncated, out known, fullCandidates);
                 o["candidates"] = candidates;
                 o["candidateCount"] = new JValue(emitted);
                 o["candidatesTruncated"] = new JValue(truncated);
@@ -376,7 +363,7 @@ namespace SeaPowerAgentBridge
                     "derived only from the observed ClassInformation bits (UnitIdMap[bit]._objectType); the real " +
                     "object type of the target is never consulted");
                 if (truncated) Note(notes, "candidates_truncated: more than " + MaxCandidates +
-                                           " classes in the bit set; the native UI has its own MAX_CLASSES_SHOWN limit.");
+                                           " classes. Use /tracks?view=contact for the full candidate list.");
                 if (string.Equals(known, "unknown", StringComparison.Ordinal) && emitted > 0)
                 {
                     Note(notes, "known_class_mixed_or_unmapped: candidate object types did not collapse to a single " +
@@ -404,9 +391,7 @@ namespace SeaPowerAgentBridge
             o["visual"] = BoolToken(Bool(Member(v, "IsObservedByVisual"), notes, "IsObservedByVisual"));
             o["classified"] = BoolToken(Bool(Member(v, "IsClassified"), notes, "IsClassified"));
             o["identified"] = new JValue(Truth(Api.Truthy(Member(v, "Identified"))));
-            o["identifiedNote"] = new JValue(
-                "Vehicle.Identified (UniRx ReactiveProperty<bool>) as the game itself exposes it on the track. The " +
-                "assignment site was not traced this round, so this is the track's own flag, not a re-derivation.");
+            o["identifiedNote"] = new JValue("Vehicle.Identified follows the plot's Class.HasValue.");
 
             string observedClass = null;
             try { observedClass = Api.NameField(Member(v, "Class")); }
@@ -416,14 +401,9 @@ namespace SeaPowerAgentBridge
                 "Vehicle.Class maps to the class names the game derives from the contact's ClassInformation bits " +
                 "(SourcedProperty<string>). It is reported as text only; knownClass is the mapped category above.");
 
-            // ---- 明确留空 / 未接线的量 ----
-            o["speedKts"] = JValue.CreateNull();
-            o["headingDeg"] = JValue.CreateNull();
-            o["motionNote"] = new JValue(MotionNote);
-            o["altitudeMeters"] = JValue.CreateNull();
-            o["altitudeNote"] = new JValue(
-                "Vehicle.Altitude is Nullable<SourcedProperty<PointEstimate>> and its provenance was not traced this " +
-                "round, so no altitude is reported rather than reporting a possibly-truth value.");
+            ContactDisplay.Append(v, o, notes);
+            if (hasVc && (bool?)o["mapVisible"] == true)
+                AppendSensorReports(v, vc, o, notes);
 
             return o;
         }
@@ -691,6 +671,81 @@ namespace SeaPowerAgentBridge
             }
         }
 
+        // Reuse the read-only panel projection for expiry, datalink provenance
+        // and localized sensor names. VehicleInfoViewModel would attach an ECS
+        // link and reset-TMA command, neither of which belongs on a GET route.
+        private static void AppendSensorReports(Vehicle v, VehicleComponent vc, JObject row, List<string> notes)
+        {
+            EntityManager em;
+            if (!TryEntityManager(notes, out em)) return;
+            try
+            {
+                if (!em.HasComponent(v.Entity, ComponentType.ReadOnly(typeof(SeaPower.TrackBufferElement)))) return;
+                using (var info = new SeapowerUI.ViewModels.BaseVehicleViewModel(em, v.Entity, v))
+                {
+                    row["firstDetected"] = info.FirstDetected;
+                    row["lastDetected"] = info.LastDetected;
+                    row["statusText"] = info.Status;
+                    row["identificationText"] = info.Identification;
+                    JArray observers = new JArray();
+                    foreach (var source in info.DetectedBy)
+                    {
+                        JObject observer = new JObject();
+                        observer["unitName"] = source.UnitName;
+                        observer["provenance"] = source.Provenance;
+                        JArray detections = new JArray();
+                        foreach (var sensor in source.Detections)
+                        {
+                            JObject detection = new JObject();
+                            detection["sensor"] = sensor.SensorName;
+                            detection["age"] = sensor.DetectionAge;
+                            detections.Add(detection);
+                        }
+                        observer["detections"] = detections;
+                        observers.Add(observer);
+                    }
+                    row["detectedBy"] = observers;
+                }
+            }
+            catch (Exception ex) { Note(notes, "contact_sources_unavailable:" + ex.GetType().Name); }
+            try
+            {
+                if (!em.Exists(vc.CurrentState) || !SeaPower.SensorMetadataProvider.InstanceExists(false) ||
+                    !em.HasComponent(vc.CurrentState, ComponentType.ReadOnly(typeof(SeaPower.DetectedSignature)))) return;
+                SeaPower.DetectedSignature signature;
+                if (!TryReadComponent<SeaPower.DetectedSignature>(em, vc.CurrentState,
+                    typeof(SeaPower.DetectedSignature), "DetectedSignature", notes, out signature)) return;
+                var catalog = SeaPower.SensorMetadataProvider.Instance;
+                JArray signatures = new JArray();
+                HashSet<string> families = new HashSet<string>(StringComparer.Ordinal);
+                foreach (int bit in ClassInfoUtils.EachBit<SeaPower.DetectedSignature>(signature))
+                {
+                    string id, family, category;
+                    if (!catalog.SignatureIdMap.TryGetValue(bit, out id) ||
+                        !catalog.FamilyMap.TryGetValue(id, out family)) continue;
+                    // SignaturesViewModel merges a named family into one column.
+                    // Reporting its individual child IDs would reveal more than the UI.
+                    if (family != null && !families.Add(family)) continue;
+                    JObject item = new JObject();
+                    if (family != null) item["family"] = family;
+                    else
+                    {
+                        item["signature"] = id;
+                        if (catalog.CategoryMap.TryGetValue(id, out category)) item["category"] = category;
+                    }
+                    if (SeaPower.LanguageResourceHandler.InstanceExists(false))
+                    {
+                        var language = SeaPower.LanguageResourceHandler.Instance;
+                        item["label"] = family != null ? language.getText("SignatureFamilies", family)
+                                                      : language.getSignatureName(id);
+                    }
+                    signatures.Add(item);
+                }
+                row["detectedSignatures"] = signatures;
+            }
+            catch (Exception ex) { Note(notes, "contact_signatures_unavailable:" + ex.GetType().Name); }
+        }
+
         private static bool TryVehicleComponent(Vehicle v, List<string> notes, out VehicleComponent vc)
         {
             vc = default(VehicleComponent);
@@ -823,7 +878,7 @@ namespace SeaPowerAgentBridge
         }
 
         private static JArray ReadCandidates(ClassInformation ci, List<string> notes,
-                                            out int emitted, out bool truncated, out string knownClass)
+                                            out int emitted, out bool truncated, out string knownClass, bool fullCandidates)
         {
             emitted = 0;
             truncated = false;
@@ -868,30 +923,39 @@ namespace SeaPowerAgentBridge
                 foreach (int bit in ClassInfoUtils.EachBit<ClassInformation>(ci))
                 {
                     seen++;
-                    if (emitted >= MaxCandidates)
-                    {
-                        truncated = true;
-                        continue;
-                    }
                     SimpleObjectParameters p;
                     if (!map.TryGetValue(bit, out p) || p == null)
                     {
                         Note(notes, "candidate_bit_unmapped: ClassInformation bit " + bit + " has no UnitIdMap entry.");
                         continue;
                     }
+                    string objectType = EnumName(p._objectType);
+                    categories.Add(MapObjectType(objectType));
+                    if (!fullCandidates && emitted >= MaxCandidates)
+                    {
+                        truncated = true;
+                        continue;
+                    }
                     JObject c = new JObject();
                     c["classRef"] = p._objectIniName == null ? JValue.CreateNull() : new JValue(p._objectIniName);
                     string display = null;
-                    try { display = p.ClassName; }
+                    try
+                    {
+                        SeaPower.VariantInfo variant;
+                        if (p._variants != null && p._variants.TryGetValue("Default", out variant))
+                        {
+                            display = variant.ClassName;
+                            c["typeAbbreviation"] = variant.TypeAbbr;
+                        }
+                        if (string.IsNullOrEmpty(display)) display = p.ClassName;
+                    }
                     catch (Exception ex) { Note(notes, "candidate_class_name_failed: " + ex.GetType().Name); }
                     c["className"] = display == null ? JValue.CreateNull() : new JValue(display);
-                    string objectType = EnumName(p._objectType);
                     c["objectType"] = objectType == null ? JValue.CreateNull() : new JValue(objectType);
                     c["weight"] = JValue.CreateNull();
                     c["weightNote"] = new JValue("no weight exists natively; the set is unordered");
                     arr.Add(c);
                     emitted++;
-                    categories.Add(MapObjectType(objectType));
                 }
             }
             catch (Exception ex)
@@ -961,7 +1025,7 @@ namespace SeaPowerAgentBridge
                 for (int i = 0; i < units.Count; i++)
                 {
                     ObjectBase o = units[i];
-                    if (o == null) continue;
+                    if (o == null || !Api.SafeFlag(o, "mine")) continue;
                     try
                     {
                         object pt = GameReflect.Member(o, "PlottingTable");
