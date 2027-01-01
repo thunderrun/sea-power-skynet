@@ -56,19 +56,19 @@ def verify(call, step):
     def observe():
         return carrier_row()["platform_controls"]
 
-    def emcon(controls):
-        return next(s["value"] for s in controls["settings"] if s["setting_id"] == "emcon")
+    def setting(controls, name):
+        return next(s["value"] for s in controls["settings"] if s["setting_id"] == name)
 
     initial = observe()
-    desired = "off" if emcon(initial) == "on" else "on"
-    order = dict(actor_id=actor, kind=7, setting_id="emcon", setting_value=desired)
+    radar = "radar-air-search"
+    order = dict(actor_id=actor, kind=7, setting_id=radar, setting_value="on")
     endpoint = "/commander/order"
     refused(endpoint, dict(context="old", order=order), "stale_context")
     refused(endpoint, dict(context=context, order=dict(order, command_id="spoofed")), "reserved_order_field")
     refused(endpoint, dict(context=context, order=dict(order, setting_id="skynet-extension")), "reserved_order_field")
     refused(endpoint, dict(context=context, order=dict(order, actor_id="actor-99999999")))
     refused("/commander?unit=99999999", None, "unit_not_found")
-    require(emcon(observe()) == emcon(initial), "A denied command changed EMCON")
+    require(setting(observe(), radar) == setting(initial, radar), "A denied command changed radar state")
     speed = 21 if initial["command_speed_knots"] != 21 else 18
     decoded = get(route + "/speed", {"knots": speed})["commander"]
     step()
@@ -76,7 +76,14 @@ def verify(call, step):
     require(after["command_speed_knots"] == speed, f"Commanded speed mismatch: {after['command_speed_knots']}")
     native = get(endpoint, dict(context=context, order=order))
     step()
-    require(emcon(observe()) == desired, "Native EMCON did not change")
+    emitting = observe()
+    require(setting(emitting, radar) == "on" and setting(emitting, "emcon") == "off",
+            "Air-search radar did not start emitting")
+    quiet = get(route + "/emcon", {"on": True})["commander"]
+    step()
+    silent = observe()
+    require(setting(silent, radar) == "off" and setting(silent, "emcon") == "on",
+            "EMCON did not silence the air-search radar")
     # Rudder validation is available even when the command itself would be a local extension.
     before = {r["command_id"] for r in get("/commander/feedback")["feedback"]}
     get(route + "/rudder", {"angle": 0, "validate_only": True})
@@ -104,8 +111,8 @@ def verify(call, step):
     require(any(group["launch_id"] not in prior and group.get("count") == 2
                 and group.get("aircraft_id") == airframe and group.get("loadout_id") == loadout
                 for group in pending), "No matching new launch queue entry")
-    receipts = [decoded, native, extra, course, launch]
-    require([r["operation"] for r in receipts] == ["native", "native", "skynet-extension", "native", "native"],
+    receipts = [decoded, native, quiet, extra, course, launch]
+    require([r["operation"] for r in receipts] == ["native", "native", "native", "skynet-extension", "native", "native"],
             "Unexpected command path")
     seen = set()
     events = get("/commander/feedback")["feedback"]
@@ -116,7 +123,8 @@ def verify(call, step):
                 f"Missing feedback for {key}")
         seen.add(key)
     return dict(engine=ping["assembly"], broker=BROKER, stamp=ping["build"]["stamp"],
-                own=len(units), actor=actor, speed_knots=speed, emcon=desired, feedback_ids=len(seen),
+                own=len(units), actor=actor, speed_knots=speed, emcon=setting(silent, "emcon"),
+                radar_on_then_silent=True, feedback_ids=len(seen),
                 navigation_confirmed=True, launch_queue=dict(aircraft_id=airframe, loadout_id=loadout, count=2),
                 stages=[r["stage_name"] for r in receipts], foreign_and_reserved_refused=True)
 

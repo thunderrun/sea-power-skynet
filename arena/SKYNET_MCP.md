@@ -26,6 +26,8 @@ Pass that object to `sp_commander_order`. For an independent unit omit `movement
 
 4. Read `sp_commander_feedback({})` and match the returned `command_id`. The plugin keeps the latest 128 events for the current MCP session. Get a fresh observation and check `own_units[].platform_controls.command_speed_knots`. The hull may still be accelerating. On a timeout or interruption, inspect the task and the new state before issuing any further order. Reloading or changing the mission invalidates the context.
 
+An order marked `Completed` with `command_only_completion=true` confirms that the game handled the command. Check the next observation after simulation time advances to confirm its effect. For example, selecting EMCON off on HMS Invincible can leave all emitters quiet. To use its air-search radar, call `sp_radars({"unit_id":13,"role":"air","state":"on"})` with the current unit ID. In `platform_controls.settings` look for `radar-air-search=on` and `emcon=off`. To go quiet, send `sp_emcon({"unit_id":13,"on":true})` and check both settings again.
+
 ## Native command vocabulary
 
 | Kind | Native command | Typical inputs |

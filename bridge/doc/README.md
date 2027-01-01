@@ -1,5 +1,7 @@
 # Sea Power MCP 项目文档
 
+> **Skynet 2** 已将游戏内 MCP 服务编入 Commander 的 `SeaPowerAi.PlayerBridge.dll`。请先阅读[安装说明](../../README.zh-CN.md)和[命令与回执说明](../../arena/SKYNET_MCP.md)。以下文档保留了原版 MCP 的设计记录，涉及旧 DLL、加载器和部署路径的说明仅适用于旧版。
+
 本项目按职责划分为四层。源码和部署目录沿用现有结构，不因文档分层新增进程、框架或通信协议。当前状态以各层说明和实测范围为准；TR 工单文档同时保留历史过程。
 
 | 层 | 主要职责 | 文档 |

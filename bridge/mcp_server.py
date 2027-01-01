@@ -2169,7 +2169,7 @@ TOOLS = [
     },
     {
         "name": "sp_emcon",
-        "description": "Toggle EMCON (emissions control) on a unit. on=true silences emitters, on=false allows them.",
+        "description": "Set EMCON (emissions control). on=true silences emitters. With on=false quiet sensors may stay off. To emit, select a sensor explicitly with sp_radars or sp_sonar. Verify the next snapshot after simulation time advances.",
         "inputSchema": {
             "type": "object",
             "properties": dict(U, on={"type": "boolean", "description": "true = EMCON on (quiet)."}),

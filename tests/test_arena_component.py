@@ -135,7 +135,23 @@ class CommanderComponentTests(unittest.TestCase):
             arena.node_zip(self.home)
         self.assertEqual(cache.read_bytes(), b"bad")
 
-    def test_receipt_manages_addon_preserving_unrelated_files(self):
+    def test_separate_game_plugins_are_reported_without_modifying_them(self):
+        other = self.game / "BepInEx/plugins/Other"
+        other.mkdir(parents=True)
+        (other / "Unrelated.dll").touch()
+        self.dest.mkdir()
+        (self.dest / "SeaPowerAi.PlayerBridge.dll").touch()
+        setup.check_plugin_paths(self.game, self.dest)
+        for name, reason in (("SeaPowerAgentBridge.dll", "Separate Agent Bridge"),
+                             ("SeaPowerAi.PlayerBridge.dll", "already installed")):
+            dll = other / name
+            dll.write_bytes(b"unmanaged")
+            with self.assertRaisesRegex(ValueError, reason):
+                setup.check_plugin_paths(self.game, self.dest)
+            self.assertEqual(dll.read_bytes(), b"unmanaged")
+            dll.unlink()
+
+    def test_receipt_manages_commander_preserving_unrelated_files(self):
         def stage(temp, *_):
             (temp / "mod").mkdir()
             (temp / "mod/mcp_server.py").write_bytes(b"test")
@@ -148,7 +164,7 @@ class CommanderComponentTests(unittest.TestCase):
         with patch.object(setup, "build_stage", stage), patch.object(setup, "validate_payload"), \
                 patch.object(setup, "verify_mcp"), patch.dict("sys.modules", {"arena_component": arena}), \
                 patch.object(arena, "stage_component", addon):
-            setup.install(self.game, self.roots, self.receipt, {}, True)
+            setup.install(self.game, self.roots, self.receipt, {})
             files = json.loads(self.receipt.read_text("utf-8"))["files"]
             self.assertIn("arena/runtime/node.exe", files)
             setup.install(self.game, self.roots, self.receipt, files)
@@ -156,7 +172,7 @@ class CommanderComponentTests(unittest.TestCase):
             (self.dest / "custom.txt").write_text("keep")
             (self.dest / "adapter.dll").write_text("edit")
             with self.assertRaisesRegex(ValueError, "edited Commander"):
-                setup.install(self.game, self.roots, self.receipt, files, True)
+                setup.install(self.game, self.roots, self.receipt, files)
             setup.uninstall(self.roots, self.receipt, files)
             self.assertFalse((self.dest / "runtime/node.exe").exists())
             self.assertEqual((self.dest / "custom.txt").read_text(), "keep")

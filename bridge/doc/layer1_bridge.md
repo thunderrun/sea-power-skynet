@@ -1,5 +1,7 @@
 # 第一层 · 接口层
 
+> **旧版接口记录。** Skynet 2 使用 Commander 的 `SurfaceCommandBroker`。用根目录的 `Install.bat` 安装，启动后运行 `Check.bat` 检查程序集和版本。[当前构建步骤](../../tools/README.md) · [命令示例](../../arena/SKYNET_MCP.md)
+
 [文档索引](README.md) · [第二层：转译](layer2_translation.md) · [部署](DEPLOY.md)
 
 本页汇总游戏内 HTTP Bridge、线程边界、真实回执与原生 Watch。原 doc/README.md 的桥接技术内容迁入此页，既有 Watch 契约保留。

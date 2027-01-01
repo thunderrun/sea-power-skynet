@@ -1,5 +1,7 @@
 # 模块化部署目录
 
+> **旧版部署记录。** Skynet 2 的插件位于 `BepInEx\plugins\SkynetCommander`，`dsh-spmcp` 保留客户端和个人设置。请使用[根目录安装程序](../../README.zh-CN.md)升级。无需另外安装旧版 DLL。
+
 归属：跨层物理部署布局。参见 [四层文档索引](README.md)。
 
 2026-11-06，部署文件按业务模块归类，源码目录保持原结构；deployment/modules.json 是源码文件到部署位置的唯一清单，由 deploy_modules.ps1 和 build.ps1 复用。

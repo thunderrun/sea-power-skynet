@@ -171,7 +171,15 @@ def retire(roots, key, meta, swap):
     swap(path, safe_path(roots["local"], original) if original else None, key)
 
 
-def install(game, roots, receipt, old, commander=True):
+def check_plugin_paths(game, destination):
+    for dll in (game / "BepInEx/plugins").rglob("*.dll"):
+        if dll.name.casefold() == "seapowerai.playerbridge.dll" and dll.parent != destination:
+            raise ValueError(f"Commander is already installed under {dll.parent}. Use one copy.")
+        if dll.name.casefold() == "seapoweragentbridge.dll":
+            raise ValueError(f"Separate Agent Bridge in {dll.parent}. Disable it before using Commander.")
+
+
+def install(game, roots, receipt, old):
     home, mod = roots["local"], roots["mod"]
     previous = any(k.startswith("arena/") for k in old)
     state = {"version": VERSION, "engine": "commander", "gameDirectory": str(game), "python": sys.executable,
@@ -184,9 +192,7 @@ def install(game, roots, receipt, old, commander=True):
         dest = roots["arena"]
         if dest.exists() and not previous and any(dest.iterdir()):
             raise ValueError(f"Commander folder already exists and is not managed by Skynet: {dest}")
-        for dll in (game / "BepInEx/plugins").rglob("SeaPowerAi.PlayerBridge.dll"):
-            if dll.parent != dest:
-                raise ValueError(f"Commander is already installed under {dll.parent}. Use one copy.")
+        check_plugin_paths(game, dest)
         stage_component(temp / "arena", game, safe_path(home, "runtime"))
         staged = {p.relative_to(temp).as_posix(): p for p in sorted(temp.rglob("*")) if p.is_file()}
         # A v1 upgrade must keep even a *pre-install* copy of the old DLL out
@@ -306,7 +312,7 @@ def check(home, mod, engine):
     return 0
 
 
-def main(action, game, home, commander=True):
+def main(action, game, home):
     if sys.version_info < (3, 11):
         raise ValueError("Python 3.11 or newer required.")
     mod = safe_path(game, "Sea Power_Data/StreamingAssets/dsh-spmcp")
@@ -318,10 +324,11 @@ def main(action, game, home, commander=True):
         if Path(state["gameDirectory"]) != game or Path(state["root"]) != home / "app":
             raise ValueError("Different installation found. Choose another -InstallRoot.")
     if action == "install":
-        install(game, roots, receipt, state.get("files", {}), commander)
+        install(game, roots, receipt, state.get("files", {}))
     elif action == "uninstall":
         uninstall(roots, receipt, state["files"])
     elif action == "check":
+        check_plugin_paths(game, roots["arena"])
         managed = {k: m for k, m in state["files"].items() if k.startswith("arena/")}
         for key, meta in managed.items():
             if digest(location(roots, key)) != meta["sha256"]:
