@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {mkdir,readFile,rename,unlink,writeFile} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {compile} from '@earendil-works/pi-schema';
 import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
@@ -141,10 +142,25 @@ export function validBatch(req:Row,side:string,session:string,link:string,clock:
     Array.isArray(req.orders)&&req.orders.length<=12;
 }
 
-async function publish(directory:string,file:string,value:unknown){
+// An active Python reader or an indexer can briefly hold the destination
+// without FILE_SHARE_DELETE on Windows. Retry only the filesystem operation,
+// never the command or the exclusive decision claim.
+export async function retrySharing<T>(operation:()=>Promise<T>):Promise<T>{
+  for(let attempt=0;;attempt++){
+    try{return await operation();}
+    catch(error){
+      const code=(error as NodeJS.ErrnoException).code;
+      if(attempt>=16||!['EPERM','EBUSY','EACCES'].includes(code??''))throw error;
+      await delay(Math.min(200,10*(attempt+1)));
+    }
+  }
+}
+
+export async function publish(directory:string,file:string,value:unknown){
   const path=join(directory,file);
-  await writeFile(path+'.tmp',JSON.stringify(value));
-  await rename(path+'.tmp',path);
+  const body=JSON.stringify(value);
+  await retrySharing(()=>writeFile(path+'.tmp',body));
+  await retrySharing(()=>rename(path+'.tmp',path));
 }
 export function attachArena(directory:string,player:LiveSession,opponent:LiveSession){
   for(const live of [player,opponent]){
@@ -166,13 +182,13 @@ export function attachArena(directory:string,player:LiveSession,opponent:LiveSes
         }
         const pending=join(dir,'request.json');
         let body:string;
-        try{body=await readFile(pending,'utf8');}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
+        try{body=await retrySharing(()=>readFile(pending,'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
         if(body.length>65536)throw Error('Orders too large');
         const req=JSON.parse(body);
         if(!Number.isSafeInteger(req.id)||req.id<=seen)throw Error('Duplicate or invalid decision id');
         // Persist an exclusive claim BEFORE actuation, including across restarts.
         await writeFile(join(dir,'consumed-'+req.id+'.json'),body,{flag:'wx'});
-        await unlink(pending);
+        await retrySharing(()=>unlink(pending));
         seen=req.id;
         const results:Row[]=[];
         if(!validBatch(req,side,session,link,s.simulation_s)){

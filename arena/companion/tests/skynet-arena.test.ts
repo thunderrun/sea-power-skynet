@@ -1,10 +1,40 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import type {LiveSession} from '../host/live.ts';
-import {applyOrder,arenaDirectory,picture,validBatch} from '../host/skynet-arena.ts';
+import {applyOrder,arenaDirectory,picture,publish,retrySharing,validBatch} from '../host/skynet-arena.ts';
+
+test('retry a short sharing violation but never an existing claim or permanent failure',async()=>{
+  const errors=['EPERM','EBUSY','EACCES'];
+  let calls=0;
+  assert.equal(await retrySharing(async()=>{
+    const code=errors[calls++];
+    if(code)throw Object.assign(new Error('locked'),{code});
+    return 'published';
+  }),'published');
+  assert.equal(calls,4);
+  for(const code of ['EEXIST','ENOENT','ENOSPC']){
+    let count=0;
+    await assert.rejects(retrySharing(async()=>{
+      count++;
+      throw Object.assign(new Error(code),{code});
+    }),new RegExp(code));
+    assert.equal(count,1);
+  }
+});
+
+test('observation replacement publishes complete snapshots and retires its temporary file',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'skynet-publish-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for(let i=0;i<30;i++){
+    const obs={index:i,report:{sightings:Array(i).fill('contact')}};
+    await publish(root,'observation.json',obs);
+    assert.deepEqual(JSON.parse(readFileSync(join(root,'observation.json'),'utf8')),obs);
+  }
+  assert.deepEqual(readdirSync(root),['observation.json']);
+});
 
 test('a duel refuses full information, wrong lab and stale session paths',t=>{
   const root=mkdtempSync(join(tmpdir(),'skynet-arena-')),game=join(root,'game'),id='a'.repeat(32);
