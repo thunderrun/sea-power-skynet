@@ -31,7 +31,9 @@ Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等�
 
 模型对战会使用已登录的 `codex.exe` 和 `agy.exe`，并消耗相应账户的额度。英方由单一 GPT-6.3 Astra 会话指挥。阿方在 **Helium** 短测中只用 Helium，在 **Live** 模式中使用 Neon Orchestrator 和 Helium。**Team** 模式把规划和执行分配给独立的 Neon 和 Helium 会话。[对战指南](headless/DUELS.md) 列出了模型标识、时限和回放方法。
 
-对战开始后，在第二个终端运行 `.\Run-Duel.bat -Mode Watch` 即可只读观战。使用 `-Mode Report` 生成离线战报，使用 `-Mode Scores` 查看本地赛绩。加上 `-SwapSides` 可交换阵营进行一局。`-Paired` 会以相同参数连续运行两局，每局重新启动游戏与模型会话，第二局交换阵营。
+启动对战时加上 `-Spectator`，即可使用无边框全屏模式并打开[实时观战地图](headless/DUELS.md#follow-a-live-game)。**Both sides** 同时显示双方单位，**Britain** 和 **Argentina** 分别显示英国或阿根廷的部队及其探测到的目标。对战开始后也可以运行 `.\Run-Duel.bat -Mode Watch -Spectator` 打开地图。切换观战视角不会改变双方 AI 各自能获取的情报。
+
+在第二个终端运行 `.\Run-Duel.bat -Mode Watch` 即可查看实时战况。使用 `-Mode Report` 生成离线战报，使用 `-Mode Scores` 查看本地赛绩。加上 `-SwapSides` 可交换阵营进行一局。`-Paired` 会以相同参数连续运行两局，每局重新启动游戏与模型会话，第二局交换阵营。
 
 正常游玩 Steam 版时，先退出游戏，再运行 `Install.bat`。安装程序会升级由 Skynet 管理的旧版本并备份旧桥接插件。请先停用单独安装的 Commander 与 Agent Bridge 工坊版，避免重复加载。Commander 面板位于主菜单右上角，收起后点击 **Commander OFF** 可再次打开。使用 MCP 让 Codex 接管己方时，请关闭面板中的己方 AI。
 

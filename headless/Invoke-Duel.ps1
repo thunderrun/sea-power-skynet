@@ -5,6 +5,7 @@ param(
     [string]$RunId,
     [switch]$VerifyOnly,
     [switch]$SwapSides,
+    [switch]$Spectator,
     [switch]$Paired,
     [switch]$NoBrowser,
     [string]$LabDirectory = (Join-Path $env:LOCALAPPDATA 'SeaPowerSkynet\arena-lab'),
@@ -22,6 +23,7 @@ if ($RunId -and $Mode -notin @('Replay','Report','Watch')) { throw 'Use -RunId w
 if ($NoBrowser -and $Mode -ne 'Watch') { throw 'Use -NoBrowser with -Mode Watch.' }
 if ($VerifyOnly -and $Mode -ne 'Replay') { throw 'Use -VerifyOnly with -Mode Replay.' }
 if ($SwapSides -and $Mode -notin @('Helium', 'Live', 'Team')) { throw 'Use -SwapSides with a model matchup.' }
+if ($Spectator -and $Mode -notin @('Scripted','Helium','Live','Team','Watch')) { throw 'Use -Spectator when starting or watching a duel.' }
 if ($Paired -and ($SwapSides -or $Mode -notin @('Helium', 'Live', 'Team'))) {
     throw 'Use -Paired with a model matchup. It already plays each side once.'
 }
@@ -32,11 +34,12 @@ if ($Mode -eq 'Scores') {
 }
 if ($Mode -in @('Report','Watch')) {
     $reports = @('--lab', $LabDirectory)
-    if ($Mode -eq 'Watch') { $reports += '--watch' }
+    $scriptName = if ($Spectator) { 'duel_spectator.py' } else { 'duel_report.py' }
+    if ($Mode -eq 'Watch' -and !$Spectator) { $reports += '--watch' }
     if ($NoBrowser) { $reports += '--no-browser' }
     if ($RunId) { $reports += @('--run-id', $RunId) }
-    & $interpreter -B -X utf8 (Join-Path $PSScriptRoot 'duel_report.py') @reports
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to create the debrief.' }
+    & $interpreter -B -X utf8 (Join-Path $PSScriptRoot $scriptName) @reports
+    if ($LASTEXITCODE -ne 0) { throw "Unable to open $Mode for the selected run." }
     return
 }
 if ($Mode -eq 'Preflight') {
@@ -76,6 +79,7 @@ $assignments = if ($Paired) { @($false, $true) } else { [bool]$SwapSides }
 foreach ($swapped in $assignments) {
     $duelArgs = @('--mode', $Mode.ToLowerInvariant(), '--seconds', $Seconds, '--interval', $ReviewSeconds, '--seed', $Seed)
     if ($swapped) { $duelArgs += '--swap-sides' }
+    if ($Spectator) { $duelArgs += '--spectator' }
     $referee = {
         param($session)
         Write-Output "Duel directory $($session.run_dir)"
@@ -84,7 +88,7 @@ foreach ($swapped in $assignments) {
     }.GetNewClosure()
     # The lab waits for the previous game process to exit before returning.
     # Use a fresh referee and model sessions so no knowledge passes between games.
-    & (Join-Path $PSScriptRoot 'Start-HeadlessLab.ps1') -LabDirectory $LabDirectory -Mission $Mission -Arena -OnReady $referee
+    & (Join-Path $PSScriptRoot 'Start-HeadlessLab.ps1') -LabDirectory $LabDirectory -Mission $Mission -Arena -Spectator:$Spectator -OnReady $referee
 }
 if ($Paired) {
     & $interpreter -B -X utf8 (Join-Path $PSScriptRoot 'duel_scores.py') $LabDirectory

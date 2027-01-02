@@ -44,6 +44,29 @@ class MailboxTests(unittest.TestCase):
         receipt = dict(identity, id=self.message_id.hex, ok=True, data={"acknowledged": True})
         self.reply.write_text(json.dumps(receipt), encoding="utf-8-sig")
 
+    def test_legacy_headless_handshake_and_explicit_spectator(self):
+        self.assertFalse(self.mailbox.spectator)
+        root, run_id = self.mailbox.path, self.mailbox.run_id
+        with self.assertRaisesRegex(ValueError, "display mode"):
+            Mailbox(root, run_id, spectator=True)
+        hello = dict(profile=PROFILE, run_id=run_id, product="SeaPwrLab", batch_mode=False, spectator=True)
+        (root / "hello.json").write_text(json.dumps(hello), encoding="utf-8")
+        self.assertTrue(Mailbox(root, run_id, spectator=True).spectator)
+        with self.assertRaisesRegex(ValueError, "display mode"):
+            Mailbox(root, run_id)
+
+    def test_handshake_checks_both_display_flags_independently(self):
+        root, run_id = self.mailbox.path, self.mailbox.run_id
+        for requested in (True, False):
+            for flag in ("batch_mode", "spectator"):
+                with self.subTest(requested=requested, mismatch=flag):
+                    hello = dict(profile=PROFILE, run_id=run_id, product="SeaPwrLab",
+                                 batch_mode=not requested, spectator=requested)
+                    hello[flag] = not hello[flag]
+                    (root / "hello.json").write_text(json.dumps(hello), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "display mode"):
+                        Mailbox(root, run_id, spectator=requested)
+
     def request_with_locked_reply(self, failures):
         original_open = Path.open
         self.reply_opens = 0
@@ -95,6 +118,30 @@ class ScenarioClockTests(unittest.TestCase):
         game = ScriptedMailbox(step("message_pause", 11))
         with self.assertRaisesRegex(RuntimeError, "message_pause"):
             list(self.observe(game, opt_in=False))
+        self.assertEqual(len(game.calls), 1)
+
+    def test_viewer_pause_polls_without_orders_then_resumes_original_target(self):
+        game = ScriptedMailbox(step("paused", 12), dict(phase="mission", paused=True),
+                               dict(phase="mission", paused=False), step("target_reached", 15))
+        game.spectator = True
+        with patch("runner.time.sleep", side_effect=lambda _: self.assertTrue(game.viewer_paused)):
+            list(self.observe(game, opt_in=False))
+        self.assertFalse(game.viewer_paused)
+        self.assertEqual([op for op, _ in game.calls], ["step", "status", "status", "step"])
+        self.assertEqual(game.calls[-1][1]["seconds"], 3)
+
+    def test_leaving_paused_mission_clears_viewer_flag_and_stops(self):
+        game = ScriptedMailbox(step("paused", 12), dict(phase="menu"))
+        game.spectator = True
+        with patch("runner.time.sleep"), self.assertRaisesRegex(RuntimeError, "left the paused mission"):
+            list(self.observe(game))
+        self.assertFalse(game.viewer_paused)
+        self.assertEqual([op for op, _ in game.calls], ["step", "status"])
+
+    def test_headless_pause_still_stops_without_polling(self):
+        game = ScriptedMailbox(step("paused", 12))
+        with self.assertRaisesRegex(RuntimeError, "Simulation stopped: paused"):
+            list(self.observe(game))
         self.assertEqual(len(game.calls), 1)
 
     def test_notice_at_or_after_target_is_left_for_the_next_observation(self):

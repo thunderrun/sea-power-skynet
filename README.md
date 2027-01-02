@@ -31,7 +31,9 @@ Use PowerShell 7.4+, Windows x64 and your Steam installation. Use Python 3.11+ o
 
 The model modes use your signed-in `codex.exe` and `agy.exe` and consume account quota. Britain uses a single GPT-6.3 Astra conversation. Argentina uses Helium for a short trial or Neon Orchestrator with Helium for **Live**. The **Team** mode runs separate Neon planner and Helium executor conversations. [Duel setup and scoring](headless/DUELS.md) covers the exact model IDs, limits and replay controls.
 
-During a match, run `.\Run-Duel.bat -Mode Watch` in a second terminal for a read-only spectator view. Use `-Mode Report` for an offline debrief and `-Mode Scores` to review local results. Add `-SwapSides` to reverse the fleets for one game. Use `-Paired` for two fresh games with the same settings, one per assignment.
+Add `-Spectator` to start in borderless fullscreen with a [live spectator map](headless/DUELS.md#follow-a-live-game). Choose **Both sides** for all units, or **Britain** or **Argentina** for one fleet and its contacts. Use `.\Run-Duel.bat -Mode Watch -Spectator` to open the map during an existing match. Each AI still sees only its own side's information.
+
+Run `.\Run-Duel.bat -Mode Watch` in a second terminal for live results. Use `-Mode Report` for an offline debrief and `-Mode Scores` to review local results. Add `-SwapSides` to reverse the fleets for one game. Use `-Paired` for two fresh games with the same settings, one per assignment.
 
 For ordinary Steam play, exit the game and run `Install.bat`. The installer upgrades managed v1 copies and backs up the old Agent Bridge. Disable separate Workshop copies of Commander and Agent Bridge to prevent duplicate plugins. The Commander panel appears at the top right of the main menu. If it is collapsed, click **Commander OFF**. When Codex has the watch through MCP, leave Commander’s player-side AI off.
 

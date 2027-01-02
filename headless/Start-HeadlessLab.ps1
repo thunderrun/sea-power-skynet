@@ -8,6 +8,7 @@ param(
     [ValidateRange(10, 300)][int]$HandshakeTimeout = 90,
     [scriptblock]$OnReady,
     [switch]$Arena,
+    [switch]$Spectator,
     [switch]$CommanderBridge,
     [switch]$RevealAllBridge,
     [switch]$AcknowledgeMessages
@@ -20,6 +21,7 @@ $data = Join-Path $stage 'Sea Power_Data'
 $exe = Join-Path $stage 'Sea Power.exe'
 $assets = Join-Path $data 'StreamingAssets'
 $engine = Join-Path $stage 'BepInEx/plugins/SkynetCommander/SeaPowerAi.PlayerBridge.dll'
+if ($Spectator -and !$Arena) { throw 'The visible spectator window requires an isolated Commander duel.' }
 if ($CommanderBridge -and $RevealAllBridge) { throw 'Choose either scoped Commander or the campaign referee.' }
 if ($Arena -and ($CommanderBridge -or $RevealAllBridge -or !$OnReady -or !(Test-Path -LiteralPath $engine))) {
     throw 'Arena requires the Commander plugin, a referee and a private run without the full-information bridge.'
@@ -70,6 +72,7 @@ try {
     $mailbox = [IO.Directory]::CreateDirectory((Join-Path $run 'mailbox')).FullName
     $envForChild = @{
         SKYNET_ARENA = if ($Arena) { '1' } else { $null }
+        SEAPOWER_LAB_SPECTATOR = if ($Spectator) { '1' } else { $null }
         COMPANION_PORT = if ($Arena) { '0' } else { $null }
         SEAPOWER_LAB_MAILBOX = $mailbox
         SEAPOWER_LAB_RUN_ID = $id
@@ -79,12 +82,23 @@ try {
         DOORSTOP_DISABLE = $null
     }
     $unityLog = Join-Path $run 'unity.log'
-    $game = Start-Process -FilePath $exe -WorkingDirectory $stage -WindowStyle Hidden -PassThru `
-        -ArgumentList '-batchmode', '-force-d3d11', '-logFile', ('"' + $unityLog + '"') -Environment $envForChild `
+    $windowStyle = 'Hidden'
+    $gameArgs = @('-force-d3d11', '-logFile', ('"' + $unityLog + '"'))
+    if ($Spectator) {
+        $windowStyle = 'Normal'
+        $gameArgs += @('-screen-fullscreen','1','-window-mode','borderless')
+        $camera = [IO.Directory]::CreateDirectory((Join-Path $run 'commander')).FullName
+        [IO.File]::WriteAllText((Join-Path $camera 'cinematic.json'), '{"enabled":true,"scope":"both"}')
+    } else {
+        $gameArgs += '-batchmode'
+    }
+    $game = Start-Process -FilePath $exe -WorkingDirectory $stage -WindowStyle $windowStyle -PassThru `
+        -ArgumentList $gameArgs -Environment $envForChild `
         -RedirectStandardOutput (Join-Path $run 'stdout.log') -RedirectStandardError (Join-Path $run 'stderr.log')
     $session = [pscustomobject]@{
         run_id = $id
         process_id = $game.Id
+        spectator = [bool]$Spectator
         mission = $Mission
         run_dir = $run
         mailbox = $mailbox
@@ -100,7 +114,9 @@ try {
     }
     $hello = Get-Content -LiteralPath $helloFile -Raw | ConvertFrom-Json
     if ($hello.profile -cne $marker.format -or $hello.run_id -cne $id -or $hello.pid -ne $game.Id -or
-        $hello.product -cne $marker.product -or -not $hello.batch_mode -or $hello.graphics -cne 'Direct3D11') {
+        $hello.product -cne $marker.product -or $hello.batch_mode -isnot [bool] -or
+        $hello.batch_mode -eq [bool]$Spectator -or [bool]$hello.spectator -ne [bool]$Spectator -or
+        $hello.graphics -cne 'Direct3D11') {
         throw "Unexpected controller, Unity profile, or graphics device in $helloFile"
     }
     if ($OnReady) {

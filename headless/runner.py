@@ -31,17 +31,20 @@ def read_json(path):
 
 
 class Mailbox:
-    def __init__(self, directory, run_id):
+    def __init__(self, directory, run_id, *, spectator=False):
         self.path = Path(directory)
+        self.spectator = spectator
+        self.viewer_paused = False
         self.run_id = uuid.UUID(run_id).hex
         hello = read_json(self.path / "hello.json")
         if (
             hello.get("profile") != PROFILE
             or hello.get("run_id") != self.run_id
             or hello.get("product") != "SeaPwrLab"
-            or hello.get("batch_mode") is not True
+            or hello.get("batch_mode") is not (not spectator)
+            or hello.get("spectator", False) is not spectator
         ):
-            raise ValueError("The mailbox does not belong to the requested headless run.")
+            raise ValueError("The mailbox does not belong to the requested headless run or display mode.")
 
     def request(self, op, timeout=30, **params):
         request_id = uuid.uuid4().hex
@@ -109,6 +112,20 @@ def advance(mailbox, state, seconds, interval, speed, ack_messages=False):
             acks_without_progress = 0
         elapsed = current
         if receipt["reason"] == "target_reached":
+            continue
+        if receipt["reason"] == "paused" and getattr(mailbox, "spectator", False):
+            # Keep the referee alive if the viewer opens the pause menu.
+            mailbox.viewer_paused = True
+            try:
+                while True:
+                    time.sleep(0.4)
+                    status = mailbox.request("status")
+                    if status.get("phase") != "mission" or has_result(status):
+                        raise RuntimeError("Spectator left the paused mission")
+                    if not status.get("paused") or status.get("message_paused"):
+                        break
+            finally:
+                mailbox.viewer_paused = False
             continue
         if receipt["reason"] == "message_pause" and elapsed >= target:
             return

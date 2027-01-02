@@ -8,6 +8,8 @@ from contextlib import ExitStack
 import hashlib
 import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 from threading import Event
 import time
@@ -328,11 +330,19 @@ def run(box, run, mode, seconds, interval, seed, swap=False):
     scenario = Path(launch["mission"]).name
     summary = {"run_id": box.run_id, "scenario": scenario, "mode": mode, "seed": seed,
                "speed": 1, "limit_s": seconds, "review_interval_s": interval, "winner": None, "state": "starting",
-               "swapped": swap, "build": build_info(run.parents[1], launch["mission"])}
+               "swapped": swap, "spectator": launch.get("spectator", False),
+               "build": build_info(run.parents[1], launch["mission"])}
     summary_path = run / "duel.json"
     if summary_path.exists():
         raise ValueError("Run already has a duel record")
     publish(summary_path, summary)
+    if getattr(box, "spectator", False):
+        # The map tails local replay files. It has no control connection to the game.
+        viewer = Path(__file__).with_name("duel_spectator.py")
+        with (run / "spectator.log").open("w", encoding="utf-8") as out:
+            subprocess.Popen([sys.executable, "-B", "-X", "utf8", str(viewer), str(run)],
+                             stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     stop, seats, state = Event(), [], {}
     ticking = None
     with ExitStack() as stack:
@@ -382,6 +392,8 @@ def run(box, run, mode, seconds, interval, seed, swap=False):
                         for seat in seats:
                             seat.collect(log)
                             seat.start(pool, target - max(times))
+                if getattr(box, "viewer_paused", False):
+                    stale = now
                 if now - stale > 28:
                     raise TimeoutError("Lost synchronized 1x observations from the two sides")
                 if now - update >= 5:
@@ -422,11 +434,12 @@ def main():
     parser.add_argument("--interval", type=int, default=90)
     parser.add_argument("--seed", type=int, default=1982)
     parser.add_argument("--swap-sides", action="store_true")
+    parser.add_argument("--spectator", action="store_true")
     args = parser.parse_args()
     if not 20 <= args.seconds <= 43200 or not 15 <= args.interval <= 600 or not -(2**31) <= args.seed < 2**31:
         parser.error("Use 20-43200 seconds, a review interval of 15-600 seconds and a signed 32-bit seed")
     try:
-        box = Mailbox(args.mailbox, args.run_id)
+        box = Mailbox(args.mailbox, args.run_id, spectator=args.spectator)
         run(box, args.mailbox.parent, args.mode, args.seconds, args.interval, args.seed, args.swap_sides)
         print(write_report(args.mailbox.parent))
     except (ValueError, OSError, RuntimeError) as e:

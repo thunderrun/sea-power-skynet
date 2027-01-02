@@ -56,7 +56,27 @@ Use `-Seconds` for the match horizon (20 to 43,200 game seconds), `-ReviewSecond
 
 ## Follow a live game
 
-Open a second PowerShell window after both links have attached.
+Add `-Spectator` when starting a duel to open the private copy of Sea Power in borderless fullscreen at desktop resolution. For Gemini Orchestrator as Britain and a single Astra session as Argentina, run
+
+```powershell
+.\Run-Duel.bat -Mode Live -SwapSides -Spectator
+```
+
+The game waits for both opening decisions before advancing at 1×. **F6** toggles the cinematic camera, initially set to cover both fleets. The game's tactical map keeps the player side's contact filters. Use **Alt+Tab** to switch between the game and the read-only browser map.
+
+- **Both sides** opens by default. Teal triangles mark British units and orange diamonds mark Argentine units. This view uses each side's own recorded positions and omits estimated contacts to avoid showing the same unit twice.
+- **Britain** and **Argentina** each show that fleet and its reported contacts. Changing the view leaves the commanders' observations, orders and side assignments unchanged.
+- Select a commander to jump to its roster. Select a unit to inspect its position, course, speed, route and loadout, then click **Follow** to track it. **Fit both** brings both fleets back into view.
+
+Closing the map leaves the match running. Reopen `spectator.html` in the printed duel directory or attach the map to an existing duel, including one started without a game window, with
+
+```powershell
+.\Run-Duel.bat -Mode Watch -Spectator
+```
+
+When attaching to a headless duel, keep the new terminal open to refresh the map. A graphical duel already runs its own map feed. Use `-NoBrowser` with Watch to print the local page path without opening it.
+
+For a separate summary of either a headless or visible duel, open a second PowerShell window after both links have attached.
 
 ```powershell
 .\Run-Duel.bat -Mode Watch

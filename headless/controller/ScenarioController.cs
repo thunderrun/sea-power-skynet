@@ -30,15 +30,18 @@ public sealed class ScenarioController : BaseUnityPlugin
     private int? seed;
     private bool bridgeEnabled;
     private bool campaignMode;
+    private bool spectator, startNoticeDismissed;
     private readonly HashSet<Guid> handled = new HashSet<Guid>();
 
     private void Awake()
     {
         try
         {
-            if (!Application.isBatchMode || Application.productName != Product ||
+            spectator = System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_SPECTATOR") == "1" &&
+                System.Environment.GetEnvironmentVariable("SKYNET_ARENA") == "1";
+            if (Application.isBatchMode == spectator || Application.productName != Product ||
                 Path.GetFileName(Application.persistentDataPath) != Product)
-                throw new InvalidOperationException("Expected the isolated batch-mode game copy.");
+                throw new InvalidOperationException("Unexpected private lab profile or display mode.");
 
             bridgeEnabled = System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_BRIDGE") == "1";
             campaignMode = bridgeEnabled && System.Environment.GetEnvironmentVariable("SEAPOWER_LAB_REVEAL") == "1";
@@ -57,9 +60,11 @@ public sealed class ScenarioController : BaseUnityPlugin
             if (bridgeEnabled) pollInterval = 0.02;
             inbox = Directory.CreateDirectory(Path.Combine(mailbox, "in")).FullName;
             outbox = Directory.CreateDirectory(Path.Combine(mailbox, "out")).FullName;
+            if (spectator) Application.runInBackground = true;
             Write(Path.Combine(mailbox, "hello.json"), new {
                 profile = Profile, run_id = runId, pid = Process.GetCurrentProcess().Id,
-                product = Product, graphics = SystemInfo.graphicsDeviceType.ToString(), batch_mode = true
+                product = Product, graphics = SystemInfo.graphicsDeviceType.ToString(),
+                batch_mode = Application.isBatchMode, spectator
             });
             Application.logMessageReceived += OnGameLog;
         }
@@ -164,6 +169,16 @@ public sealed class ScenarioController : BaseUnityPlugin
         !Singleton<GameMain>.Instance._closing && Singleton<MissionManager>.InstanceExists(false) &&
         Globals._playerTaskforce != null;
 
+    private static void SetSpectatorDisplay()
+    {
+        var desktop = UnityEngine.Display.main;
+        if (desktop.systemWidth <= 0 || desktop.systemHeight <= 0) return;
+        if (UnityEngine.Screen.fullScreenMode != UnityEngine.FullScreenMode.FullScreenWindow ||
+            UnityEngine.Screen.width != desktop.systemWidth || UnityEngine.Screen.height != desktop.systemHeight)
+            UnityEngine.Screen.SetResolution(desktop.systemWidth, desktop.systemHeight,
+                UnityEngine.FullScreenMode.FullScreenWindow);
+    }
+
     private void AdvanceLoad(double now)
     {
         try
@@ -176,6 +191,12 @@ public sealed class ScenarioController : BaseUnityPlugin
             if (phase == "waiting_for_menu")
             {
                 if (!MenuReady()) return;
+                if (spectator)
+                {
+                    Application.runInBackground = true;
+                    SetSpectatorDisplay();
+                    if (OptionsManager.InstanceExists(false)) OptionsManager.Instance.HideUnidentifiedIn3D = false;
+                }
                 if (seed.HasValue)
                 {
                     UnityEngine.Random.InitState(seed.Value);
@@ -188,6 +209,7 @@ public sealed class ScenarioController : BaseUnityPlugin
             }
             if (WorldReady() && SaveLoadManager.IsSavingAllowed)
             {
+                if (spectator) SetSpectatorDisplay();
                 if (!GameTime.IsPaused()) GameTime.Pause(muteSounds: false);
                 phase = "mission";
             }
@@ -229,6 +251,7 @@ public sealed class ScenarioController : BaseUnityPlugin
             Reply(id, new { reason = "message_pause", status = Status() });
             return;
         }
+        if (spectator && speed != 1) throw new InvalidOperationException("Spectator games run at 1x.");
         stepTarget = GameTime.missionElapsedTime + seconds;
         double now = Time.realtimeSinceStartupAsDouble;
         deadline = now + Math.Max(30, seconds * 1.5);
@@ -290,6 +313,17 @@ public sealed class ScenarioController : BaseUnityPlugin
         string reason = ready ? ResultReason() : "world_closed";
         if (reason == null)
         {
+            if (spectator && !startNoticeDismissed && GameTime.missionElapsedTime < 90 && !MessagePaused()
+                && Singleton<WindowHostManager>.InstanceExists(false)
+                && Singleton<WindowHostManager>.Instance.CurrentHost?.Windows?.OfType<Modal>().LastOrDefault()
+                    is RichMissionMessageModal intro && !intro.HasSecondaryAction &&
+                string.Equals(intro.ActionMessage?.ToString()?.Trim(), "Start mission", StringComparison.OrdinalIgnoreCase) &&
+                intro.ActionCommand?.CanExecute(null) == true)
+            {
+                startNoticeDismissed = true;
+                intro.ActionCommand.Execute(null);
+            }
+            if (spectator && GameTime.TimeCompression > 1) GameTime.SetTimeCompression(1);
             if (MessagePaused()) reason = "message_pause";
             else if (GameTime.missionElapsedTime >= stepTarget) reason = "target_reached";
             else if (GameTime.IsPaused()) reason = "paused";
@@ -333,6 +367,10 @@ public sealed class ScenarioController : BaseUnityPlugin
         }
         return new {
             campaign_ready = campaignReady,
+            display_mode = spectator ? UnityEngine.Screen.fullScreenMode.ToString() : null,
+            display_width = spectator ? UnityEngine.Screen.width : 0,
+            display_height = spectator ? UnityEngine.Screen.height : 0,
+            display_fullscreen = spectator && UnityEngine.Screen.fullScreen,
             phase = reportedPhase, load_error = loadError, scene,
             mission = Path.GetFileName(missionFile), seed_requested = seed,
             mission_status = ready ? Singleton<MissionManager>.Instance._missionStatus.ToString() : null,
