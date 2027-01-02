@@ -1,18 +1,18 @@
 # 模块化部署目录
 
-> **旧版部署记录。** Skynet 2 的插件位于 `BepInEx\plugins\SkynetCommander`，`dsh-spmcp` 保留客户端和个人设置。请使用[根目录安装程序](../../README.zh-CN.md)升级。无需另外安装旧版 DLL。
+> Skynet 2 的插件位于游戏目录 `BepInEx\plugins\SkynetCommander`。下文的 `<MOD_ROOT>` 是客户端目录 `<InstallRoot>\mcp`，默认为 `%LOCALAPPDATA%\SeaPowerSkynet\mcp`。
 
 归属：跨层物理部署布局。参见 [四层文档索引](README.md)。
 
-2026-11-06，部署文件按业务模块归类，源码目录保持原结构；deployment/modules.json 是源码文件到部署位置的唯一清单，由 deploy_modules.ps1 和 build.ps1 复用。
+安装程序使用 `bridge/package_release.py` 和 `bridge/deployment/modules.json` 将 Python 脚本、资源及文档部署到以下位置。
 
 ```text
 <MOD_ROOT>/
   README.md                     部署说明
   persona.md                    可编辑的通联风格
   setting.ini                   现有用户配置
-  mcp_server.py                 原 MCP 路径的兼容入口
-  ticket_scheduler.py           原调度命令的兼容入口
+  mcp_server.py                 MCP 客户端入口
+  ticket_scheduler.py           调度器入口
   modules/
     runtime_layout.py           路径与入口引导
     mcp/                        MCP、字段投影、轨迹/MLP、Watch 事件读取
@@ -29,35 +29,19 @@
   shots/                        游戏截图输出
 ```
 
-Newtonsoft.Json.dll、SeaPowerAgentBridge.dll、构建标记、_info.ini 和 deploy_sha.txt 保持在模组根目录，供加载器和构建身份检查使用。运行时的 AnchorChain API 由 Keel 或独立 AnchorChain 提供。Bridge 从程序集所在目录读写 `bridge.log` 和其他模组数据，适用于本地安装和工坊安装。Python 自动生成的 __pycache__ 可出现在模块或兼容入口旁。
+BepInEx 从插件目录加载 `SeaPowerAi.PlayerBridge.dll`，构建标识为同目录下的 `SkynetCommander.build`。客户端目录只存放脚本、配置、资源及运行数据。
 
 ### 兼容入口与启动
 
-原 MCP 客户端配置不必修改：`python "<MOD_ROOT>/mcp_server.py"`。原调度命令 `python "<MOD_ROOT>/ticket_scheduler.py" --out "<MOD_ROOT>/comms" --executor dsh` 同样有效。两个根文件只负责引导，实际代码位于 modules/mcp 与 modules/tickets；直接运行这两个模块目录内的对应入口也已验证。
+使用安装根目录中 `mcp.json` 或 `codex.toml` 提供的命令和参数更新客户端，脚本入口是 `<MOD_ROOT>/mcp_server.py`。工单调度器使用 `python "<MOD_ROOT>/ticket_scheduler.py" --out "<MOD_ROOT>/comms" --executor dsh`。
 
 运行时路径统一从安装布局定位：setting.ini 仍读根目录，Watch 仍读 comms/outbox.jsonl，MLP 权重和 API schema 与各自模块共置。适配器位于相应 Harness 文件夹，普通 Python 导入不需要手动设置 PYTHONPATH。
 
-DSH 插件已兼容 modules/api/api_tools.json，并保留旧平铺目录回退。升级已有安装时须同步插件模块文件到原 DSH 插件包；只移动 JSON 而继续使用旧的插件启动逻辑会失败。当前机器的插件包文件已同步，已经加载的插件仍持有同一份 schema，业务调用通过兼容入口继续运行。
+### 部署和验证
 
-### 部署和旧文件迁移
+关闭游戏后运行 Skynet 根目录中的 `Install.bat`。启动游戏，在主菜单运行 `Check.bat` 验证插件、MCP 工具和 Commander 身份。如果使用 DSH，同步插件并将 `runtimeDir` 指向新的 `<MOD_ROOT>/comms/run`。保留会话和鉴权文件的私密性，不要把运行目录作为发行包。
 
-build.ps1 -Deploy 现在按清单复制模块，再部署两个兼容入口；不会重新把内部 Python 文件平铺到根目录。首次把旧平铺安装整理为模块时，在结束所有活跃工单并停止调度器/收发脚本后，可运行：
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SOURCE_ROOT>/deploy_modules.ps1" -ModDir "<MOD_ROOT>" -ArchiveFlatFiles
-```
-
-旧平铺代码、旧缓存与 .old 备份默认归档到 `<SEA_POWER_ROOT>/__scratch/deploy_backups/dsh-spmcp-layout-<timestamp>`，在 StreamingAssets 之外，保留不删除。可用 -ArchiveRoot 显式指定备份根目录。源、部署目标与归档目标均检查绝对路径边界；普通后续部署不再次归档。
-
-配置、人设、加载 DLL、语言/头像资源、队列、鉴权、工单日志和图像运行数据不迁移、不覆盖。发布包仍须排除 comms 运行状态、截图、缓存与鉴权文件；不能把旧归档作为新的模组放回 StreamingAssets。
-
-### 已验证范围
-
-候选目录和真实部署均测试了根兼容入口、模块直接入口、83 个工具加载、跨模块导入、setting/Watch/MLP/schema 路径。实际部署的 DSH 注册逻辑成功加载模块化 manifest，经 Python 兼容入口完成接口发现。40 项 Python 回归、DSH 工具和 persona 注入测试通过。调度器已产生新心跳，两个收发脚本已重启，日志无启动异常。
-
-7 个保留文件逐项比对哈希一致：setting.ini、persona.md、Bridge DLL/构建标记、AnchorChain.dll、Newtonsoft.Json.dll、_info.ini。未启动游戏或声称新版 DLL 已在游戏内重新载入；DLL 本身未变化。
-
-可手动复核，不调用游戏或模型：
+在源码的 `bridge` 目录下可以单独检查客户端布局，无需启动游戏或调用模型。
 
 ```powershell
 python "<SOURCE_ROOT>/test/deployment_layout_probe.py" "<MOD_ROOT>" --out "<EVIDENCE_DIR>/layout-check.json"

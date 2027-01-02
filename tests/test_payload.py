@@ -30,6 +30,8 @@ class PayloadTests(unittest.TestCase):
                 self.assertIn(name, binary)
             self.assertIn(b"ApplyLocalExtension", broker)
             self.assertNotIn(b"IAnchorChainMod", binary)
+            self.assertIn("SkynetMcp.path".encode("utf-16le"), binary)
+            self.assertNotIn("dsh-spmcp".encode("utf-16le"), binary)
             self.assertFalse(any("SeaPowerAgentBridge" in entry for entry in archive.namelist()))
         lab = (PAYLOAD / "SeaPower.Headless.dll").read_bytes()
         self.assertIn("SeaPowerAi.PlayerBridge".encode("utf-16le"), lab)

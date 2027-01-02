@@ -25,7 +25,7 @@
        第一层：Bridge ↔ Sea Power 游戏对象
 ```
 
-上图是主要业务路径，并非强制逐层网络转发：第三层调度器也直接读取第一层真值和工单协议；第四层通过现有通联/工单协议提交控制意图，并读取第三层快照。第一层和第四层的 C# 代码共用 SeaPowerAgentBridge.dll；第二层和第三层复用既有 Python handler，不复制游戏 API。
+上图是主要业务路径，并非强制逐层网络转发：第三层调度器也直接读取第一层真值和工单协议；第四层通过现有通联/工单协议提交控制意图，并读取第三层快照。第一层和第四层的 C# 代码共用 SeaPowerAi.PlayerBridge.dll；第二层和第三层复用既有 Python handler，不复制游戏 API。
 
 ## 专题归属
 
@@ -48,4 +48,4 @@
 - 2026-11-06 实机验收覆盖两端仅主 Agent 只读任务、游戏 STOP、经工单 HTTP 协议的销毁，以及关闭开关后的 DSH Worker/异常通知回归。本轮没有验证战术写入、切局或实际战果，详见 [主模式验收](main_agent_mode.md)。
 - Watch 原生采样、事件读取和证据展示已存在；通用 Watch 自动结单未接通，不能把登记成功当成条件命中。
 
-所有公开路径使用 <SOURCE_ROOT>、<MOD_ROOT>、<SEA_POWER_ROOT>、<PYTHON_EXE> 等占位符。tools/spmcp 为冻结的 legacy；当前维护 tools/spmcp_v2。不把 comms/run 下的凭证、会话或日志作为发行内容。
+所有公开路径使用 <SOURCE_ROOT>、<MOD_ROOT>、<SEA_POWER_ROOT>、<PYTHON_EXE> 等占位符。<MOD_ROOT> 指 <InstallRoot>/mcp。不把 comms/run 下的凭证、会话或日志作为发行内容。

@@ -22,7 +22,7 @@ ticket_main.py 是小型主会话 Adapter；ticket_store.py 与 ticket_scheduler
 comms/codex_chat.py、comms/dsh_ticket_plugin.mjs 负责当前轮次身份、工具边界和中断。DSH 限制仅作用于桥接绑定的游戏主会话，其他聊天和现有 Worker 不受影响。
 src/PlayerSettings.cs 与 src/SettingsWindow.cs 管理保存和开关，中英标签在 src/Strings.cs。
 
-退出游戏后，在 <SOURCE_ROOT> 执行 build.ps1 -Deploy。Python 模块按 deployment/modules.json 安装，主 Adapter 位于 <MOD_ROOT>/modules/tickets/ticket_main.py。
+退出游戏后，在 Skynet 根目录运行 Install.bat。Python 模块按 deployment/modules.json 安装，主 Adapter 位于 <MOD_ROOT>/modules/tickets/ticket_main.py。
 更新实际 DSH profile 中配置的插件入口及其同目录 dsh_ticket_notifications.mjs，再在空闲时重启对应 DSH Host；不要仅替换未配置的入口文件。
 重启本项目拥有的 scheduler、Codex chat 和 DSH sender，保留原命令参数；不要停止其他项目进程。
 部署保留 setting.ini 与 persona.md。新建配置或缺失键时保持 Worker 模式。

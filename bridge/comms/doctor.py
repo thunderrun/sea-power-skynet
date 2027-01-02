@@ -72,10 +72,14 @@ def get_json(port, route, token=None):
 def bridge_check(port):
     reply = get_json(port, "/ping")
     require(reply.get("ok") is True, "Bridge ping failed")
-    build = reply.get("data", {}).get("build", {})
+    data = reply.get("data", {})
+    build = data.get("build", {})
     require(build.get("staleDll") is False, "Bridge DLL identity is missing or stale; reload the game after deployment")
     require(build.get("stamp") and build["stamp"] == build.get("onDiskStamp"), "Bridge build stamps differ or are missing")
-    return "Loaded Bridge matches disk build " + build["stamp"]
+    require(data.get("engine") == "commander" and data.get("assembly") == "SeaPowerAi.PlayerBridge"
+            and data.get("broker") == "SeaPowerAi.Adapter.Core.SurfaceCommandBroker",
+            "Expected Skynet Commander with SurfaceCommandBroker")
+    return "Loaded Commander matches disk build " + build["stamp"]
 
 
 def dsh_check(root, port):
@@ -131,7 +135,7 @@ def codex_check(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, help="Mod root; defaults to the parent of the installed harness directory")
+    parser.add_argument("--root", type=Path, help="MCP client root, defaults to the parent of the installed harness directory")
     parser.add_argument("--backend", choices=("mcp", "dsh", "codex", "both"), default="both")
     parser.add_argument("--live", action="store_true", help="Also read local Bridge/DSH HTTP endpoints and runtime snapshots")
     parser.add_argument("--bridge-port", type=int, default=19080)

@@ -37,7 +37,7 @@ Choose **Both sides** for all units, or **Britain** or **Argentina** for one fle
 
 Run `.\Run-Duel.bat -Mode Watch` in a second terminal for live results. Use `-Mode Report` for an offline debrief and `-Mode Scores` to review local results. Add `-SwapSides` to reverse the fleets for one game. Use `-Paired` for two fresh games with the same settings, one per assignment.
 
-For ordinary Steam play, exit the game and run `Install.bat`. The installer upgrades managed v1 copies and backs up the old Agent Bridge. Disable separate Workshop copies of Commander and Agent Bridge to prevent duplicate plugins. The Commander panel appears at the top right of the main menu. If it is collapsed, click **Commander OFF**. When Codex has the watch through MCP, leave Commander’s player-side AI off.
+For ordinary Steam play, exit the game and run `Install.bat`. Disable separate Workshop copies of Commander and Agent Bridge to prevent duplicate plugins. BepInEx loads Skynet Commander directly, so there is no Skynet entry in Mod Manager. The Commander panel appears at the top right of the main menu. If it is collapsed, click **Commander OFF**. When Codex has the watch through MCP, leave Commander’s player-side AI off.
 
 ## Skynet in action · UK07
 
@@ -57,6 +57,8 @@ You need Windows x64, a supported Steam build (0.9.3/261116 or 0.9.3/261216) and
 4. **Double-click `Check.bat`** at the main menu. Look for `MCP OK` and `Live Commander SurfaceCommandBroker OK`. Keel can report zero running mods because BepInEx loads Commander directly. An offline check verifies installed files and the MCP client. Load a mission to test observations and orders.
 
 ### Connect an agent
+
+The Python client lives in `%LOCALAPPDATA%\SeaPowerSkynet\mcp` by default. It sends requests to the single Commander plugin. Upgrading archives the old `dsh-spmcp` directory outside StreamingAssets and preserves preferences. If your agent used the old path, run **Connect-Codex.bat** again or refresh the path in your other client from `mcp.json`. [Migration and backups](arena/SKYNET_MCP.md)
 
 **Codex** · With `codex.exe` on PATH, double-click **`Connect-Codex.bat`** and restart Codex. This optional step registers the `seapower` MCP server and copies the skill into `$CODEX_HOME\skills\seapower-tactical-play` (default `%USERPROFILE%\.codex\skills`). It leaves an existing skill intact and refuses to replace a different server of the same name.
 

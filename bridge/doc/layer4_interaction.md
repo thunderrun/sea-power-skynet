@@ -15,7 +15,7 @@
 | src/Strings.cs、language_cn / language_en | 已接入控件的中英静态文本、语言选择与回退 |
 | portrait/、persona.md | 头像资源及可编辑海军通联表达约束；persona 由第三层隐藏注入 |
 
-游戏 UI 依赖 Unity/Noesis，因此当前与第一层同处 SeaPowerAgentBridge.dll。分层是职责划分，不移动 DLL、不新增前端服务。通联和工单协议由既有 Bridge 提供，第三层仍是状态权威。
+游戏 UI 依赖 Unity/Noesis，因此当前与第一层同处 SeaPowerAi.PlayerBridge.dll。分层是职责划分，不移动 DLL、不新增前端服务。通联和工单协议由既有 Bridge 提供，第三层仍是状态权威。
 
 ## 玩家通联
 

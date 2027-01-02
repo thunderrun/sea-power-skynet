@@ -37,7 +37,7 @@ Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等�
 
 在第二个终端运行 `.\Run-Duel.bat -Mode Watch` 即可查看实时战况。使用 `-Mode Report` 生成离线战报，使用 `-Mode Scores` 查看本地赛绩。加上 `-SwapSides` 可交换阵营进行一局。`-Paired` 会以相同参数连续运行两局，每局重新启动游戏与模型会话，第二局交换阵营。
 
-正常游玩 Steam 版时，先退出游戏，再运行 `Install.bat`。安装程序会升级由 Skynet 管理的旧版本并备份旧桥接插件。请先停用单独安装的 Commander 与 Agent Bridge 工坊版，避免重复加载。Commander 面板位于主菜单右上角，收起后点击 **Commander OFF** 可再次打开。使用 MCP 让 Codex 接管己方时，请关闭面板中的己方 AI。
+正常游玩 Steam 版时，先退出游戏，再运行 `Install.bat`。请先停用单独安装的 Commander 与 Agent Bridge 工坊版，避免重复加载。BepInEx 直接加载 Skynet Commander，因此游戏的模组管理器中没有单独的 Skynet 条目。Commander 面板位于主菜单右上角，收起后点击 **Commander OFF** 可再次打开。使用 MCP 让 Codex 接管己方时，请关闭面板中的己方 AI。
 
 ## 实战示例 · UK07
 
@@ -57,6 +57,8 @@ Skynet 在聊天中实时汇报任务进展，并在任务结束后总结结果�
 4. **进入主菜单后双击 `Check.bat`。** 同时看到 `MCP OK` 和 `Live Commander SurfaceCommandBroker OK` 表示已验证游戏连接和插件版本。BepInEx 直接加载 Commander，因此 Keel 可能显示运行中的模组数为 0。离线时可校验安装文件与 MCP 客户端。请载入任务后再测试态势和命令。
 
 ### 接入 AI 客户端
+
+Python 客户端默认位于 `%LOCALAPPDATA%\SeaPowerSkynet\mcp`，所有请求都交给 Commander 插件处理。升级时会将旧的 `dsh-spmcp` 目录备份至 StreamingAssets 之外并保留个人设置。若客户端仍使用旧路径，请重新运行 **Connect-Codex.bat** 或根据 `mcp.json` 更新其他客户端的配置。[迁移和备份说明](arena/SKYNET_MCP.md)
 
 **Codex 用户**　如果能在命令行运行 `codex.exe`，双击 **`Connect-Codex.bat`**，然后重启 Codex。这一步会注册名为 `seapower` 的 MCP 服务，并将技能复制到 `$CODEX_HOME\skills\seapower-tactical-play`，默认位于 `%USERPROFILE%\.codex\skills`。已有技能会原样保留，遇到配置不同的同名服务时会停止并提示检查。
 

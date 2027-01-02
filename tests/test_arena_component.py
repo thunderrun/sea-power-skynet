@@ -37,7 +37,7 @@ class CommanderComponentTests(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         self.dest = self.game / arena.PLUGIN
-        self.roots = {"arena": self.dest, "local": self.home, "mod": self.game / "mod"}
+        self.roots = {"arena": self.dest, "local": self.home, "mcp": self.home / "mcp"}
         self.receipt = self.home / "install.json"
         (self.game / "BepInEx/core").mkdir(parents=True)
         (self.game / "BepInEx/core/BepInEx.dll").touch()
@@ -84,6 +84,7 @@ class CommanderComponentTests(unittest.TestCase):
             arena.prepare_lab(self.root, native_only=True, payload=self.root)
             self.assertFalse(old.exists())
             self.assertFalse(old.with_suffix(".build").exists())
+            self.assertFalse(old.parent.exists())
             self.assertEqual(next((self.root / "backups").rglob(old.name)).read_bytes(), b"original")
             self.assertEqual(controller.read_bytes(), b"current controller")
             metadata = json.loads(marker.read_text())
@@ -153,8 +154,8 @@ class CommanderComponentTests(unittest.TestCase):
 
     def test_receipt_manages_commander_preserving_unrelated_files(self):
         def stage(temp, *_):
-            (temp / "mod").mkdir()
-            (temp / "mod/mcp_server.py").write_bytes(b"test")
+            (temp / "mcp").mkdir()
+            (temp / "mcp/mcp_server.py").write_bytes(b"test")
 
         def addon(target, *_):
             (target / "runtime").mkdir(parents=True)

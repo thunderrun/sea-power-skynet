@@ -47,7 +47,7 @@
 | comms/dsh_tailer.js | 隐藏通知输入，沿用原回复投影 |
 | comms/codex_chat.py | Codex 来源绑定、空闲消费、仅回复工具闸门及 STOP/切局处理 |
 
-没有修改 C# Bridge、底层传输、账本判定或游戏接口。模块清单已加入 ticket_notifications.py；build.ps1 -Deploy 会同步新 DSH helper 与本文到 harness/TICKET_NOTIFICATIONS.md。
+没有修改 C# Bridge、底层传输、账本判定或游戏接口。模块清单已加入 ticket_notifications.py；Install.bat 会同步新 DSH helper 与本文到 harness/TICKET_NOTIFICATIONS.md。
 
 升级前让活动任务结束，停止本项目调度器及相关聊天/尾读进程，部署后重新启动。DSH 外部插件包必须同步正在配置的入口模块以及同目录 dsh_ticket_notifications.mjs；不要仅更新部署目录后继续运行旧插件。插件包位于 <DSH_PROFILE>/node_modules/seapower-ticket-worker，实际入口可能由插件配置显式指定，须以该配置为准。在无活动会话时重载 Harness，确认 /health.notificationProtocol=1、revision=v8-notices。共享 Python 调度器保持单实例，沿用已有启动命令。
 

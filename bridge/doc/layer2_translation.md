@@ -13,13 +13,13 @@ Agent 负责提出工单及观察条件、接收提醒。第一层独立采样�
 
 ## 启动和部署
 
-从游戏根目录运行，MCP 客户端也可以用同一脚本的绝对路径配置 stdio 服务。
+从安装根目录的 `mcp.json` 或 `codex.toml` 读取命令和参数。使用默认安装路径时，也可在 PowerShell 中手动启动。
 
 ```powershell
-python .\tools\spmcp_v2\mcp_server.py
+python -I -B "$env:LOCALAPPDATA\SeaPowerSkynet\mcp\mcp_server.py"
 ```
 
-脚本使用 Python 标准库。MCP 消息是逐行 UTF-8 JSON-RPC，当前协议版本为 `2024-11-05`。本机 HTTP 请求绕过系统代理。`build.ps1 -Deploy` 将脚本和桥接 DLL 一起复制到 `Sea Power_Data\StreamingAssets\dsh-spmcp`。
+脚本使用 Python 标准库。MCP 消息是逐行 UTF-8 JSON-RPC，当前协议版本为 `2024-11-05`。本机 HTTP 请求绕过系统代理。`Install.bat` 将客户端部署到 `<InstallRoot>/mcp`。
 
 | 环境变量 | 默认 | 用途 |
 |---|---:|---|
@@ -45,7 +45,7 @@ python .\tools\spmcp_v2\mcp_server.py
 | `sp_ammo` | 弹药表已是 ID 到数量的映射。保留全部条目和数量，使用紧凑 JSON。 |
 | `sp_tracks_brief` | 独立工具。每个 MCP 进程第一次读取当前战局时建立基准，后续仅输出变化。读航迹前后核对世代，切换战局时重建基准。规则保护已知对象 ID 的重映射，送入 `mustReport`。其余候选由 [Tiny MLP](../track_briefs.py) 排序，普通正文预算为 800 UTF-8 字节，并返回省略条数。 |
 
-配置位于与 MCP 脚本同目录的 `setting.ini`。部署槽为 `Sea Power_Data/StreamingAssets/dsh-spmcp`。运行中的进程会在查询时重读配置。
+配置位于 `<InstallRoot>/mcp/setting.ini`。运行中的进程会在查询时重读配置。
 
 ```ini
 [MCP]

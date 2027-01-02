@@ -1,5 +1,6 @@
 """Deployment layout paths; flat source checkout remains supported."""
 import importlib.util
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -14,7 +15,9 @@ def deployment_root():
     directory=Path(__file__).resolve().parent
     if directory.name=='modules':
         return directory.parent
-    return directory.parents[1]/'Sea Power_Data'/'StreamingAssets'/'dsh-spmcp'
+    # Source checkouts have no install receipt. Match Install.ps1's default.
+    local = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local"
+    return Path(local) / "SeaPowerSkynet/mcp"
 
 
 def activate():

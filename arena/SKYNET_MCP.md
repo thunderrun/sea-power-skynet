@@ -1,6 +1,12 @@
 # Commander and MCP in Skynet 2
 
-Run [Install.bat](../Install.bat) with Sea Power closed. The installer puts one BepInEx plugin in `BepInEx\plugins\SkynetCommander`. It retires the v1 Agent Bridge DLL and keeps the client scripts and their assets in `Sea Power_Data\StreamingAssets\dsh-spmcp` for compatibility with existing MCP registrations. A v1 backup can be restored on uninstall. Disable any separate Workshop copies.
+Run [Install.bat](../Install.bat) with Sea Power closed. The game loads one BepInEx plugin in `BepInEx\plugins\SkynetCommander`. Disable separate Workshop copies of Commander and Agent Bridge. The plugin reads `SkynetMcp.path` to locate the Python client and preferences in `<InstallRoot>\mcp`. The default installation root is `%LOCALAPPDATA%\SeaPowerSkynet`. Private labs use their own data.
+
+## Migrating an existing installation
+
+The installer copies personal settings, portraits, translations, persona and the operator hold flag. It checks the new client before moving the entire old `StreamingAssets\dsh-spmcp` folder to `<InstallRoot>\backups\<id>`. If Steam is on another drive, it uses `<game>\SkynetBackups\<id>` to keep the move on one volume. Old orders, logs and binaries stay in the backup. Uninstalling Skynet leaves that backup alone.
+
+Installation updates the generated `mcp.json` and `codex.toml` files. To migrate an enabled Codex registration created by Skynet, run **Connect-Codex.bat** and restart Codex. This checks the old interpreter and arguments, saves a copy of the config and updates just the script path. For other clients, use the new `mcp.json` entry.
 
 ## Check the connection
 

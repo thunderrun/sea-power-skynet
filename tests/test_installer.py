@@ -25,6 +25,8 @@ class InstallerTests(unittest.TestCase):
         self.temp = Path(temp.name).resolve()
         self.game = self.temp / "Steam 游戏 [1]" / "steamapps/common/Sea Power"
         self.home = self.temp / "Skynet 测试 [2]"
+        self.client = self.home / "mcp"
+        self.plugin = self.game / arena.PLUGIN
         self.mod = self.game / "Sea Power_Data/StreamingAssets/dsh-spmcp"
         self.mod.parent.mkdir(parents=True)
         (self.game / "Sea Power.exe").touch()
@@ -60,6 +62,10 @@ class InstallerTests(unittest.TestCase):
             z.writestr(arena.NODE + "/LICENSE", b"dummy")
         installer = self.source / "launcher/arena_component.py"
         installer.write_text(installer.read_text("utf-8").replace(arena.SHA, arena.digest(cache)), encoding="utf-8")
+        # Check must never probe a real Steam session running alongside these tests.
+        setup = self.source / "launcher/setup.py"
+        setup.write_text(setup.read_text("utf-8").replace(
+            "http://127.0.0.1:19080/ping", (self.temp / "offline").as_uri()), encoding="utf-8")
 
     def run_bat(self, name="Install", code=0, source=None):
         source = source or self.source
@@ -73,40 +79,78 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, code, output)
         return output
 
-    def test_upgrade_preserves_customizations_and_restores_originals(self):
-        self.mod.mkdir()
-        (self.mod / "setting.ini").write_bytes(b"user preferences")
-        (self.mod / "SeaPowerAgentBridge.dll").write_bytes(b"original dll")
-        (self.mod / "other.txt").write_bytes(b"unrelated")
+    def test_clean_install_uses_commander_and_private_client_only(self):
         self.assertIn("Loader missing", self.run_bat())
-        self.assertFalse((self.mod / "Newtonsoft.Json.dll").exists())
-        self.assertFalse((self.mod / "SeaPowerAgentBridge.dll").exists())
-        self.assertTrue((self.game / arena.PLUGIN / "SeaPowerAi.PlayerBridge.dll").is_file())
-        (self.mod / "persona.md").write_bytes(b"player")
-        (self.mod / "portrait/claude.png").write_bytes(b"picture")
+        self.assertFalse(self.mod.exists())
+        self.assertFalse(list(self.game.rglob("SeaPowerAgentBridge.dll")))
+        self.assertTrue((self.plugin / "SeaPowerAi.PlayerBridge.dll").is_file())
+        self.assertEqual(Path((self.plugin / "SkynetMcp.path").read_text("utf-8").strip()), self.client)
         state = json.loads((self.home / "install.json").read_text("utf-8"))
         self.assertEqual(Path(state["gameDirectory"]), self.game)
         self.assertEqual(state["engine"], "commander")
+        self.assertIn("mcp/mcp_server.py", state["files"])
+        self.assertIn("arena/SkynetMcp.path", state["files"])
+        self.assertFalse(any(key.startswith("mod/") for key in state["files"]))
         mcp = json.loads((self.home / "mcp.json").read_text("utf-8"))["mcpServers"]["seapower"]
         codex = tomllib.loads((self.home / "codex.toml").read_text("utf-8"))["mcp_servers"]["seapower"]
         self.assertEqual(mcp, codex)
-        self.assertEqual(Path(mcp["args"][-1]), self.mod / "mcp_server.py")
+        self.assertEqual(Path(mcp["args"][-1]), self.client / "mcp_server.py")
         self.assertTrue((self.home / "app/commander/SKILL.md").is_file())
         self.assertTrue((self.home / "app/headless/Resolve-HeadlessPython.ps1").is_file())
         for asset in ("assets/skynet-banner.png", "assets/uk07-live-run.png", "assets/uk07-debrief.png"):
             self.assertEqual((self.home / "app" / asset).read_bytes(), (ROOT / asset).read_bytes())
             for guide in ("README.md", "README.zh-CN.md"):
                 self.assertIn(f"]({asset})", (self.home / "app" / guide).read_text("utf-8"))
-        self.assertIn("MCP OK", self.run_bat())
-        self.assertFalse((self.mod / "SeaPowerAgentBridge.dll").exists())
-        self.assertEqual((self.mod / "persona.md").read_bytes(), b"player")
+        self.assertIn("MCP OK", self.run_bat("Check", code=2))
         self.run_bat("Uninstall")
-        self.assertEqual((self.mod / "setting.ini").read_bytes(), b"user preferences")
-        self.assertEqual((self.mod / "portrait/claude.png").read_bytes(), b"picture")
-        self.assertEqual((self.mod / "other.txt").read_bytes(), b"unrelated")
-        self.assertEqual((self.mod / "SeaPowerAgentBridge.dll").read_bytes(), b"original dll")
-        self.assertFalse((self.mod / "mcp_server.py").exists())
+        self.assertFalse(self.mod.exists())
+        self.assertFalse(self.client.exists())
+        self.assertFalse(self.plugin.exists())
         self.assertFalse((self.home / "install.json").exists())
+
+    def test_migrate_v2_archives_whole_directory_and_preserves_customizations(self):
+        # v2 already retired the DLL but still installed its client in StreamingAssets.
+        self.mod.mkdir()
+        personal = {"setting.ini": b"user preferences", "persona.md": b"player", "hold.on": b"operator",
+                    "language_cn/ui.ini": b"custom text", "portrait/claude.png": b"picture"}
+        legacy = {**personal, "other.txt": b"unrelated", "mcp_server.py": b"old client",
+                  "portrait/old.dll": b"old component",
+                  "comms/run/session.json": b"private data"}
+        for name, content in legacy.items():
+            target = self.mod / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        original = self.home / "backups/v1/mod/SeaPowerAgentBridge.dll"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"prior dll")
+        state = {"gameDirectory": str(self.game), "root": str(self.home / "app"), "version": "2.0.0",
+                 "engine": "commander", "files": {
+                     "mod/mcp_server.py": {"original": None, "sha256": arena.digest(self.mod / "mcp_server.py")},
+                     "mod/SeaPowerAgentBridge.dll": {"disabled": True, "original": original.relative_to(self.home).as_posix()}}}
+        (self.home / "install.json").write_text(json.dumps(state), "utf-8")
+        self.assertIn("MCP OK", self.run_bat())
+        self.assertFalse(self.mod.exists())
+        self.assertFalse((self.client / "other.txt").exists())
+        self.assertFalse((self.client / "portrait/old.dll").exists())
+        self.assertFalse((self.client / "comms/run/session.json").exists())
+        receipt = json.loads((self.home / "install.json").read_text("utf-8"))
+        self.assertFalse(any(key.startswith("mod/") for key in receipt["files"]))
+        for name, content in personal.items():
+            self.assertEqual((self.client / name).read_bytes(), content)
+        personal["persona.md"] = b"updated after upgrade"
+        (self.client / "persona.md").write_bytes(personal["persona.md"])
+        self.assertIn("MCP OK", self.run_bat())
+        self.assertFalse(self.mod.exists())
+        self.run_bat("Uninstall")
+        self.assertFalse(self.mod.exists())
+        self.assertFalse((self.client / "mcp_server.py").exists())
+        self.assertEqual(original.read_bytes(), b"prior dll")
+        for name, content in personal.items():
+            self.assertEqual((self.client / name).read_bytes(), content)
+        archives = list((self.home / "backups").glob("*/dsh-spmcp"))
+        self.assertEqual(len(archives), 1)
+        for name, content in legacy.items():
+            self.assertEqual((archives[0] / name).read_bytes(), content)
 
     def test_migrate_v1_preserves_both_backups_without_reactivating_old_plugin(self):
         self.mod.mkdir()
@@ -120,10 +164,20 @@ class InstallerTests(unittest.TestCase):
                                                           "sha256": hashlib.sha256(b"v1").hexdigest()}}}
         (self.home / "install.json").write_text(json.dumps(state), "utf-8")
         self.run_bat()
-        self.assertFalse(dll.exists())
+        self.assertFalse(self.mod.exists())
         self.assertEqual({f.read_bytes() for f in (self.home / "backups").rglob(dll.name)}, {b"before skynet", b"v1"})
         self.run_bat("Uninstall")
-        self.assertEqual(dll.read_bytes(), b"before skynet")
+        self.assertFalse(self.mod.exists())
+        self.assertEqual(original.read_bytes(), b"before skynet")
+
+    def test_unrecognized_legacy_folder_is_left_alone(self):
+        self.mod.mkdir()
+        other = self.mod / "other.txt"
+        other.write_bytes(b"unrelated")
+        self.run_bat(code=1)
+        self.assertEqual(other.read_bytes(), b"unrelated")
+        self.assertFalse((self.home / "install.json").exists())
+        self.assertFalse((self.plugin / "SeaPowerAi.PlayerBridge.dll").exists())
 
     def test_bad_package_stops_before_deployment(self):
         src = self.temp / "damaged"
@@ -145,21 +199,55 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((profile / "config.toml").exists())
         self.run_bat("Connect-Codex")
         settings = tomllib.loads((profile / "config.toml").read_text("utf-8"))
-        self.assertEqual(Path(settings["mcp_servers"]["seapower"]["args"][-1]), self.mod / "mcp_server.py")
+        self.assertEqual(Path(settings["mcp_servers"]["seapower"]["args"][-1]), self.client / "mcp_server.py")
         skill = profile / "skills/seapower-tactical-play/SKILL.md"
         self.assertEqual(skill.read_bytes(), (ROOT / "commander/SKILL.md").read_bytes())
         skill.write_bytes(b"custom")
         self.run_bat("Connect-Codex")
         self.assertEqual(skill.read_bytes(), b"custom")
+        config = profile / "config.toml"
+        custom = b'[mcp_servers.seapower]\ncommand = "other.exe"\nargs = ["--custom"]\n'
+        config.write_bytes(custom)
+        self.run_bat("Connect-Codex", code=1)
+        self.assertEqual(config.read_bytes(), custom)
+        self.assertEqual(skill.read_bytes(), b"custom")
+
+    @unittest.skipUnless(shutil.which("codex.exe"), "Codex CLI not available")
+    def test_only_explicit_connect_migrates_an_enabled_legacy_codex_registration(self):
+        profile = self.temp / "Codex Test"
+        profile.mkdir()
+        config = profile / "config.toml"
+        args = ["-I", "-B", str(self.mod / "mcp_server.py")]
+        old = (f"[mcp_servers.seapower]\ncommand = {json.dumps(sys.executable, ensure_ascii=False)}\n"
+               f"args = {json.dumps(args, ensure_ascii=False)}\n"
+               'enabled_tools = ["sp_ping"]\ntool_timeout_sec = 45\n'
+               '[mcp_servers.unrelated]\ncommand = "other.exe"\n').encode("utf-8")
+        config.write_bytes(old)
+        self.run_bat()
+        self.assertEqual(config.read_bytes(), old)
+        disabled = old.replace(b"[mcp_servers.unrelated]", b"enabled = false\n[mcp_servers.unrelated]")
+        config.write_bytes(disabled)
+        self.run_bat("Connect-Codex", code=1)
+        self.assertEqual(config.read_bytes(), disabled)
+        config.write_bytes(old)
+        self.run_bat("Connect-Codex")
+        expected = tomllib.loads(old.decode("utf-8"))
+        expected["mcp_servers"]["seapower"]["args"][-1] = str(self.client / "mcp_server.py")
+        self.assertEqual(tomllib.loads(config.read_text("utf-8")), expected)
+        self.assertEqual([p.read_bytes() for p in profile.glob("config.toml.before-skynet-*.bak")], [old])
 
     def test_failed_install_rolls_back_replaced_files(self):
         self.mod.mkdir()
         dll = self.mod / "SeaPowerAgentBridge.dll"
         dll.write_bytes(b"older")
-        (self.mod / "modules").write_bytes(b"conflict")
-        self.run_bat(code=1)
+        (self.mod / "setting.ini").write_bytes(b"personal")
+        # Force the client's real startup check to fail after staging.
+        (self.source / "bridge/deployment/launch_mcp.py").write_bytes(b"raise SystemExit('client failure')")
+        self.assertIn("client failure", self.run_bat(code=1))
         self.assertEqual(dll.read_bytes(), b"older")
-        self.assertEqual((self.mod / "modules").read_bytes(), b"conflict")
+        self.assertEqual((self.mod / "setting.ini").read_bytes(), b"personal")
+        self.assertFalse((self.plugin / "SeaPowerAi.PlayerBridge.dll").exists())
+        self.assertFalse((self.client / "mcp_server.py").exists())
         self.assertFalse((self.home / "install.json").exists())
         self.assertFalse((self.home / "mcp.json").exists())
 

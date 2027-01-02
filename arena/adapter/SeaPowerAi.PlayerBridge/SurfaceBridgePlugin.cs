@@ -121,16 +121,35 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public void Dispose() {Mailbox.Dispose();MainDrained.Dispose();}
     }
 
+    // Only the desktop installer writes this pointer. Labs keep their own state
+    // and never open the desktop client's preferences, queue or log.
+    private string McpAssets(bool desktop)
+    {
+        if (desktop)
+        {
+            var pathFile=Path.Combine(Path.GetDirectoryName(typeof(SurfaceBridgePlugin).Assembly.Location),"SkynetMcp.path");
+            if (File.Exists(pathFile))
+            {
+                var path=File.ReadAllText(pathFile,Encoding.UTF8).Trim();
+                if (Path.IsPathRooted(path) && Directory.Exists(path)) return path;
+                Logger.LogWarning("Missing Skynet MCP directory. Run Install.bat to repair the client.");
+            }
+        }
+        return Directory.CreateDirectory(Path.Combine(Paths.ConfigPath,"SkynetMcp")).FullName;
+    }
+
     private void Awake()
     {
         // One BepInEx entry point. A private duel never starts an HTTP listener.
-        Skynet.Core.Assets=Path.Combine(UnityEngine.Application.streamingAssetsPath,"dsh-spmcp");
+        bool desktop=!UnityEngine.Application.isBatchMode && Environment.GetEnvironmentVariable("SKYNET_ARENA")!="1";
+        Skynet.Core.Assets=McpAssets(desktop);
         Skynet.CommanderMcp.PluginLog=Logger;
-        if (!UnityEngine.Application.isBatchMode && Environment.GetEnvironmentVariable("SKYNET_ARENA")!="1")
+        if (desktop)
         {
             Skynet.CommanderMcp.PlayerAiActive=()=>player.Active is {PlayerMode:true,Drained:false};
             gameObject.AddComponent<Skynet.McpHost>();
             Logger.LogInfo("Skynet MCP hosted by Commander / SurfaceCommandBroker");
+            Logger.LogInfo("Skynet MCP client directory: "+Skynet.Core.Assets);
         }
         // A private lab can also run solo clock or campaign trials. Never attach
         // a second commander to those runs or load desktop provider preferences.

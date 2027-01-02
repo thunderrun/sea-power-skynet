@@ -2,15 +2,13 @@
 """MCP server for Sea Power.
 
 Speaks MCP over stdio (newline-delimited JSON-RPC) and forwards everything to
-the in-game bridge mod listening on 127.0.0.1:19080.
+Skynet Commander listening on 127.0.0.1:19080.
 
-Run:  python tools/spmcp_v2/mcp_server.py
+Run:  python <InstallRoot>/mcp/mcp_server.py
 Env:  SPMCP_PORT (default 19080), SPMCP_TIMEOUT (default 25 s -- the floor for
       every route, not the cap), SPMCP_SHOT_TIMEOUT (frame wait, 15 s)
 
-Deployed by build.ps1 with the v2 bridge. The transport and
-tool mappings preserve bridge replies for the caller. This direct adapter is
-intended for development and integration before the policy layer is connected.
+Installed by Install.bat. The adapter preserves Commander replies for the caller.
 """
 
 import base64

@@ -1344,7 +1344,7 @@ namespace SeaPowerAi.Skynet
             JObject o = new JObject();
             o["ok"] = true;
             o["mod"] = "Sea Power Skynet";
-            o["version"] = "2.0.0";
+            o["version"] = "2.0.1";
             o["engine"] = "commander";
             o["engineVersion"] = PlayerBridge.CommanderRelease.Version;
             o["assembly"] = typeof(Api).Assembly.GetName().Name;

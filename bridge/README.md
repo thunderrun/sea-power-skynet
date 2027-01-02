@@ -1,6 +1,6 @@
 # Skynet MCP services
 
-> **Skynet 2** · [Windows installer](../README.md) · [简体中文安装指南](../README.zh-CN.md) · [Commander integration](../arena/SKYNET_MCP.md). The C# services in `src/` compile directly into Commander. The historical documentation below describes the original Agent Bridge project. Use the root installer for Skynet.
+> **Skynet 2** · [Windows installer](../README.md) · [简体中文安装指南](../README.zh-CN.md) · [Commander integration](../arena/SKYNET_MCP.md). The C# services in `src/` compile directly into Commander. The Python client uses the same in-game broker.
 
 **作者实测，在 Sea Power 中，Codex + GPT‑6.1 Sol 的反应速度和整体表现远优于 DSH + DeepSeek V4.1 flsh 1017。**
 
@@ -10,7 +10,7 @@
 
 **Connect Sea Power's battlefield state and command controls to MCP.** An in-game bridge plugin and a Python adapter let MCP clients inspect units, formations, weapons, and flight decks, then issue navigation, aviation, and engagement orders.
 
-[下载 / Download Release 1.0](https://github.com/BelisariusDora/dsh-seapower-mcp/releases/tag/v1.0.0) · [完整部署指南 / Deployment guide](doc/DEPLOY.md) · [四层文档 / Architecture docs](doc/README.md) · [MCP 文档 / MCP docs](doc/layer2_translation.md)
+[上游项目 / Original project](https://github.com/BelisariusDora/dsh-seapower-mcp) · [完整部署指南 / Deployment guide](doc/DEPLOY.md) · [四层文档 / Architecture docs](doc/README.md) · [MCP 文档 / MCP docs](doc/layer2_translation.md)
 
 Harness 接入与验收 / Harness setup and verification · [DSH](comms/DSH.md) · [Codex](comms/CODEX_DEPLOY.md)
 
@@ -31,29 +31,12 @@ Harness 接入与验收 / Harness setup and verification · [DSH](comms/DSH.md) 
 
 ## 安装并接入 MCP / Install and connect MCP
 
-1. 默认加载器为 **R.A.T.S. Keel**（工坊 ID `3835527459`）。按部署指南安装并启用 Keel 和 Bridge。已有独立 AnchorChain 的安装仍可使用。<br>
-   **R.A.T.S. Keel** (Workshop ID `3835527459`) is the default loader. Follow the deployment guide to install and enable Keel and the bridge. Existing standalone AnchorChain installations remain supported. [Keel 工坊页 / Keel Workshop page](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) · [部署指南 / Deployment guide](doc/DEPLOY.md)
-2. 关闭游戏，解压 Release ZIP，将 `dsh-spmcp` 放入 `Sea Power_Data/StreamingAssets`。详细步骤见包内 `README.md`。<br>
-   Close the game, extract the release ZIP, and place `dsh-spmcp` in `Sea Power_Data/StreamingAssets`. See `README.md` in the ZIP for details.
-3. 启动游戏。在支持本地 stdio MCP 的 AI 客户端里添加服务，让客户端启动 Python 脚本。任务编辑器从主菜单进入，战场工具需要先载入场景。<br>
-   Start the game. Add the server to an AI client that supports local MCP over stdio so the client can launch the Python script. Use the mission editor from the main menu. Load a scenario to use battlefield tools.
-
-使用 `mcpServers` 格式的客户端可以复制以下配置。在 `steamapps` 前补上游戏所在的 Steam 库路径，使脚本路径成为绝对路径。如果客户端找不到 `python`，将 `command` 换成 Python 可执行文件的绝对路径。
-
-If your client uses the `mcpServers` format, copy the configuration below and prefix `steamapps` with the path to the Steam library that contains the game. Use the resulting absolute script path. If the client cannot find `python`, set `command` to the absolute path of the Python executable.
-
-```json
-{
-  "mcpServers": {
-    "seapower": {
-      "command": "python",
-      "args": [
-        "steamapps/common/Sea Power/Sea Power_Data/StreamingAssets/dsh-spmcp/mcp_server.py"
-      ]
-    }
-  }
-}
-```
+1. 退出游戏，按照[安装指南](../README.zh-CN.md)准备 BepInEx 5 x64，然后运行 Skynet 根目录下的 `Install.bat`。<br>
+   Close Sea Power, prepare BepInEx 5 x64 and run `Install.bat` from the [Skynet distribution](../README.md). Disable separate Workshop copies of Commander or Agent Bridge.
+2. Skynet 的客户端默认位于 `%LOCALAPPDATA%\SeaPowerSkynet\mcp`。更新现有客户端中的脚本路径，使用上级目录 `mcp.json` 或 `codex.toml` 内的命令和参数。<br>
+   The MCP client lives in `<InstallRoot>\mcp`, by default `%LOCALAPPDATA%\SeaPowerSkynet\mcp`. Use the command and arguments from `<InstallRoot>\mcp.json` or `<InstallRoot>\codex.toml` to update existing client registrations.
+3. 启动游戏，在主菜单运行 `Check.bat` 验证 Commander。战场工具需要先载入场景。<br>
+   Start Sea Power and run `Check.bat` at the main menu. Look for `Live Commander SurfaceCommandBroker OK`. Load a scenario to use battlefield tools.
 
 MCP 使用 **stdio**。游戏内 Bridge 默认监听 `127.0.0.1:19080`，由 Python 脚本访问。配置生效后，客户端应能发现 `sp_ping`、`sp_units` 等工具。
 
@@ -89,10 +72,10 @@ The direct MCP tools can read raw game state and issue orders. Some MCP Watch pa
 
 定位只调整视口。通过编辑器界面打开和保存任务文件。 / Focus changes only the viewport. Use the editor UI to open and save mission files.
 
-### Keel 构建 / Build with Keel
+### 源码构建 / Build from source
 
-源码构建优先使用 Keel 自带的 `3835527459/lib/AnchorChain.keel.bin`。如果 Keel 安装在其他 Steam 库，可用 `ANCHORCHAIN_DLL` 指定程序集的绝对路径。<br>
-Source builds prefer the AnchorChain API shipped with Keel at `3835527459/lib/AnchorChain.keel.bin`. Set `ANCHORCHAIN_DLL` to the absolute assembly path if Keel is installed in a different Steam library. [源码构建与部署 / Build and deploy from source](doc/DEPLOY.md)
+请参阅[构建说明](../tools/README.md)。<br>
+Follow the [Skynet build instructions](../tools/README.md) to rebuild the Commander and lab components.
 
 ## Alpha 1.1.1 历史更新 / Previous changes
 
@@ -112,7 +95,7 @@ Source builds prefer the AnchorChain API shipped with Keel at `3835527459/lib/An
 
 | 层 / Layer | 职责 / Responsibility | 文档 / Docs |
 |---|---|---|
-| **1 · 接口层 / Game bridge** | Keel 或独立 AnchorChain 加载 C# 插件，在 Unity 主线程读取游戏状态、提交命令，提供 HOLD 和原生 Watch。<br>Keel or standalone AnchorChain loads the C# plugin, which reads game state and submits commands on Unity's main thread, with HOLD and native Watch support. | [第一层 / Layer 1](doc/layer1_bridge.md) |
+| **1 · 接口层 / Game bridge** | BepInEx 加载 Commander 插件，在 Unity 主线程读取游戏状态、提交命令，提供 HOLD 和原生 Watch。<br>BepInEx loads Commander, which reads game state and submits commands on Unity's main thread, with HOLD and native Watch support. | [第一层 / Layer 1](doc/layer1_bridge.md) |
 | **2 · 转译层 / MCP adapter** | Python 提供 stdio MCP、HTTP 参数和回执转译、字段投影与 MLP。<br>Python exposes stdio MCP, translates HTTP parameters and receipts, and provides field projection and MLP. | [第二层 / Layer 2](doc/layer2_translation.md) |
 | **3 · Harness 调度层 / Harness scheduling** | DSH/Codex 本局主会话、工单生命周期、Worker 或仅主 Agent 执行、调用账本和异常回报。<br>Manages per-game DSH/Codex main sessions, tickets, Worker or main-agent-only execution, call evidence, and problem reports. | [第三层 / Layer 3](doc/layer3_workflow.md) |
 | **4 · 人机交互层 / Player interaction** | 游戏内通联、工单展开详情、STOP/销毁、Settings、菜单键位、本地化及 persona。<br>Provides in-game chat, ticket details, STOP/destroy controls, Settings, menu key binding, localization, and persona presentation. | [第四层 / Layer 4](doc/layer4_interaction.md) |

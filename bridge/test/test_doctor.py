@@ -48,6 +48,15 @@ class DoctorTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'stale'):
                 doctor.bridge_check(19080)
 
+    def test_only_commander_passes_the_live_identity_check(self):
+        data = {'build': {'staleDll': False, 'stamp': '123', 'onDiskStamp': '123'}}
+        with patch.object(doctor, 'get_json', return_value={'ok': True, 'data': data}):
+            with self.assertRaisesRegex(ValueError, 'SurfaceCommandBroker'):
+                doctor.bridge_check(19080)
+            data.update(engine='commander', assembly='SeaPowerAi.PlayerBridge',
+                        broker='SeaPowerAi.Adapter.Core.SurfaceCommandBroker')
+            self.assertIn('Commander', doctor.bridge_check(19080))
+
     def test_stale_snapshot_fails(self):
         file = self.write('state.json', '{}')
         with patch.object(doctor.time, 'time', return_value=file.stat().st_mtime + 61):

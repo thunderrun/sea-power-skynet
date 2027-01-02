@@ -26,7 +26,7 @@ Watch 展示本任务已有的 create/get/events 回执，包括过期、字段�
 
 ## 部署与验收
 
-使用现有 build.ps1 -Deploy；新增模块在 deployment/modules.json 中。DSH 的 helper schema 在插件启动时加载，需同步插件并重启空闲 Harness。`/health` 的 taskResultProtocol=1 表示新插件启动；旧运行中的插件仍可按旧 schema 结束，但界面会明确显示结果未报告。
+使用现有 Install.bat；新增模块在 deployment/modules.json 中。DSH 的 helper schema 在插件启动时加载，需同步插件并重启空闲 Harness。`/health` 的 taskResultProtocol=1 表示新插件启动；旧运行中的插件仍可按旧 schema 结束，但界面会明确显示结果未报告。
 
 验证包含结构化受阻/澄清、旧记录兼容、宿主证据不能被摘要伪造、未知写入优先、只读任务正常结束、Watch 边界、跨局过滤与缓存刷新。真实 Codex 隔离验证：一次只读编成查询后以 needs_input 结束，Worker 退出，没有游戏写入。游戏内详情布局须另做实际验收，不以编译代替。
 

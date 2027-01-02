@@ -11,15 +11,16 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 from uuid import uuid4
 
 SOURCE = Path(__file__).resolve().parents[1]
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 PAYLOAD = ("SeaPower.Headless.dll",)
-LEGACY = ("mod/SeaPowerAgentBridge.dll", "mod/SeaPowerAgentBridge.build", "mod/_info.ini")
-PERSONAL = ("setting.ini", "persona.md", "language_cn/", "language_en/", "portrait/")
+LEGACY = "Sea Power_Data/StreamingAssets/dsh-spmcp"
+PERSONAL = ("setting.ini", "persona.md", "hold.on", "language_cn/", "language_en/", "portrait/")
 
 
 def digest(path):
@@ -114,13 +115,13 @@ def transaction(home):
         raise
 
 
-def build_stage(temp, game, mod):
+def build_stage(temp, game, client):
     sys.path.insert(0, str(SOURCE / "bridge"))
     from package_release import stage_mod
     validate_payload(SOURCE / "payload")
     revision = SOURCE / "REVISION"
     ref = revision.read_text("ascii").strip() if revision.exists() else "skynet-v" + VERSION
-    stage_mod(temp / "mod", VERSION, ref)
+    stage_mod(temp / "mcp", VERSION, ref)
     app = temp / "local/app"
     for pattern in ("payload/SHA256SUMS", *("payload/" + f for f in PAYLOAD),
                     "headless/*.ps1", "headless/*.py", "headless/README.md", "headless/DUELS.md",
@@ -136,7 +137,7 @@ def build_stage(temp, game, mod):
             dest = app / src.relative_to(SOURCE)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
-    script = str(mod / "mcp_server.py")
+    script = str(client / "mcp_server.py")
     settings = {"command": sys.executable, "args": ["-I", "-B", script]}
     (temp / "local/mcp.json").write_text(
         json.dumps({"mcpServers": {"seapower": settings}}, ensure_ascii=False, indent=2) + "\n", "utf-8")
@@ -153,12 +154,8 @@ def location(roots, key):
 
 def retire(roots, key, meta, swap):
     path = location(roots, key)
-    if key in LEGACY and meta.get("disabled"):
-        saved = meta.get("original")
-        if not path.exists() and saved:
-            if not saved.startswith("backups/"):
-                raise ValueError("Invalid backup reference")
-            swap(path, safe_path(roots["local"], saved), key)
+    if meta.get("disabled"):
+        # Old Agent Bridge backups are for manual recovery only.
         return
     if not path.is_file():
         return
@@ -179,14 +176,53 @@ def check_plugin_paths(game, destination):
             raise ValueError(f"Separate Agent Bridge in {dll.parent}. Disable it before using Commander.")
 
 
+def migrate_client(game, roots, old, swap):
+    """Copy preferences only. Never import executables or queued orders."""
+    legacy = safe_path(game, LEGACY)
+    if not legacy.exists():
+        return None
+    if not legacy.is_dir() or not (any(k.startswith("mod/") for k in old)
+            or (legacy / "SeaPowerAgentBridge.dll").is_file() or (legacy / "mcp_server.py").is_file()
+            or not any(legacy.iterdir())):
+        raise ValueError(f"Unrecognized legacy folder. Preserve it outside StreamingAssets: {legacy}")
+    pending = [legacy]
+    while pending:
+        for item in pending.pop().iterdir():
+            name = item.relative_to(legacy).as_posix()
+            safe_path(legacy, name)
+            if item.is_dir():
+                pending.append(item)
+            elif name in ("setting.ini", "persona.md", "hold.on") or (
+                    name.startswith(("language_cn/", "language_en/", "portrait/"))
+                    and item.suffix.lower() in (".ini", ".png", ".jpg", ".jpeg", ".json", ".txt")):
+                dest = safe_path(roots["mcp"], name)
+                if not dest.exists():
+                    # Leave personal data outside the receipt, including on uninstall.
+                    swap(dest, item, "mcp/" + name)
+    return legacy
+
+
+def archive_client(game, home, legacy):
+    # Rename last, after all checks and receipt writes. Stay on one volume so
+    # failure can't leave a partly moved client or reactivate an older DLL.
+    backup = safe_path(home, "backups") if home.drive == game.drive else safe_path(game, "SkynetBackups")
+    saved = safe_path(backup, uuid4().hex + "/dsh-spmcp")
+    if (legacy.resolve() != game.resolve() / LEGACY or saved.resolve() != saved.absolute()
+            or not saved.is_relative_to(backup) or saved.exists()):
+        raise ValueError("Unexpected legacy client or backup path")
+    saved.parent.mkdir(parents=True)
+    legacy.rename(saved)
+    return saved
+
+
 def install(game, roots, receipt, old):
-    home, mod = roots["local"], roots["mod"]
+    home, client = roots["local"], roots["mcp"]
     previous = any(k.startswith("arena/") for k in old)
     state = {"version": VERSION, "engine": "commander", "gameDirectory": str(game), "python": sys.executable,
              "root": str(home / "app"), "files": {}}
     with tempfile.TemporaryDirectory(prefix="skynet-") as tmp, transaction(home) as swap:
         temp = Path(tmp)
-        build_stage(temp, game, mod)
+        build_stage(temp, game, client)
         sys.path.insert(0, str(SOURCE / "launcher"))
         from arena_component import stage_component
         dest = roots["arena"]
@@ -194,31 +230,18 @@ def install(game, roots, receipt, old):
             raise ValueError(f"Commander folder already exists and is not managed by Skynet: {dest}")
         check_plugin_paths(game, dest)
         stage_component(temp / "arena", game, safe_path(home, "runtime"))
+        (temp / "arena/SkynetMcp.path").write_text(str(client), encoding="utf-8")
+        legacy = migrate_client(game, roots, old, swap)
         staged = {p.relative_to(temp).as_posix(): p for p in sorted(temp.rglob("*")) if p.is_file()}
-        # A v1 upgrade must keep even a *pre-install* copy of the old DLL out
-        # of the loader's path. Restore originals only on an explicit uninstall.
-        for key in LEGACY:
-            path = location(roots, key)
-            prior = old.get(key)
-            if key.endswith("_info.ini") and not prior and path.is_file() and b"Sea Power Agent Bridge" not in path.read_bytes():
-                continue
-            if not path.is_file() and not prior:
-                continue
-            original = prior.get("original") if prior else None
-            if path.is_file():
-                managed = prior and prior.get("sha256") == digest(path)
-                saved = swap(path, None, key)
-                if not managed:
-                    original = saved
-            state["files"][key] = {"disabled": True, "original": original}
-        for key in old.keys() - staged.keys() - set(LEGACY):
-            retire(roots, key, old[key], swap)
+        for key in old.keys() - staged.keys():
+            if not key.startswith("mod/"):
+                retire(roots, key, old[key], swap)
         for key, src in staged.items():
             path = location(roots, key)
             current = digest(path) if path.is_file() else None
             if current and key.startswith("arena/") and current != old.get(key, {}).get("sha256"):
                 raise ValueError(f"Preserve the locally edited Commander file before upgrading: {path}")
-            if current and key.startswith("mod/") and key[4:].startswith(PERSONAL):
+            if current and key.startswith("mcp/") and key[4:].startswith(PERSONAL):
                 if key not in old or current != old[key]["sha256"]:
                     continue
             identical = current == digest(src)
@@ -226,20 +249,23 @@ def install(game, roots, receipt, old):
             if key not in old and identical:
                 continue  # Never claim ownership of an existing identical file.
             state["files"][key] = {"sha256": digest(src), "original": old.get(key, {}).get("original", original)}
-        safe_path(mod, "comms").mkdir(exist_ok=True)
+        safe_path(client, "comms").mkdir(exist_ok=True)
         validate_payload(home / "app/payload")
-        verify_mcp(mod / "mcp_server.py")
+        verify_mcp(client / "mcp_server.py")
         manifest = temp / "install.json"
         manifest.write_text(json.dumps(state, ensure_ascii=False, indent=2), "utf-8")
         swap(receipt, manifest, "install.json")
+        saved = archive_client(game, home, legacy) if legacy else None
+    if saved:
+        print(f"Retired old client and preserved its contents in {saved}")
     print(f"Installed Skynet {VERSION} in {home}")
-    print(f"MCP client: {mod}")
+    print(f"MCP client: {client}")
     print(f"Commander: {roots['arena']}")
 
 
 def uninstall(roots, receipt, files):
     home = roots["local"]
-    empty = {roots["mod"] / "comms"}
+    empty = {roots["mcp"] / "comms"}
     if any(k.startswith("arena/") for k in files):
         empty.add(roots["arena"])
     with transaction(home) as swap:
@@ -251,7 +277,7 @@ def uninstall(roots, receipt, files):
                 empty.add(parent)
                 parent = parent.parent
         swap(receipt, None, "install.json")
-    for path in sorted(empty | {roots["mod"]}, key=lambda p: len(p.parts), reverse=True):
+    for path in sorted(empty | {roots["mcp"]}, key=lambda p: len(p.parts), reverse=True):
         try:
             path.rmdir()  # Empty directories only.
         except OSError:
@@ -259,13 +285,42 @@ def uninstall(roots, receipt, files):
     print("Removed managed files. Backups, private Python, lab and custom files are retained.")
 
 
-def connect_codex(home, mod):
+def migrate_codex_path(codex, old_script, new_script):
+    """Update only the old Skynet path token, preserving the rest of the TOML."""
+    config = safe_path(codex, "config.toml")
+    text = config.read_bytes().decode("utf-8")
+    expected = tomllib.loads(text)
+    server = expected["mcp_servers"]["seapower"]
+    if (server.get("enabled", True) is not True or Path(server["command"]) != Path(sys.executable)
+            or server["args"] != ["-I", "-B", old_script]):
+        raise ValueError("The existing Codex configuration differs. No changes made.")
+    server["args"][-1] = new_script
+    for token in (json.dumps(old_script, ensure_ascii=False), json.dumps(old_script), "'" + old_script + "'"):
+        if text.count(token) != 1:
+            continue
+        updated = text.replace(token, json.dumps(new_script, ensure_ascii=False))
+        if tomllib.loads(updated) != expected:
+            continue
+        with tempfile.TemporaryDirectory(dir=codex) as folder:
+            stage = Path(folder) / "config.toml"
+            stage.write_bytes(updated.encode("utf-8"))
+            if config.read_bytes() != text.encode("utf-8"):
+                raise ValueError("Codex configuration changed. Retry Connect-Codex.")
+            shutil.copy2(config, config.with_name("config.toml.before-skynet-" + uuid4().hex + ".bak"))
+            os.replace(stage, config)
+        return
+    raise ValueError("Cannot uniquely identify the old MCP path. No changes made.")
+
+
+def connect_codex(home, client, legacy):
     """Only invoked by Connect-Codex.bat. Never replace a user's server or skill."""
     cli = shutil.which("codex.exe")
     if not cli:
         raise RuntimeError(f"Codex CLI not found. You can use {home / 'codex.toml'} manually.")
-    verify_mcp(mod / "mcp_server.py")
-    wanted = ["-I", "-B", str(mod / "mcp_server.py")]
+    verify_mcp(client / "mcp_server.py")
+    wanted = ["-I", "-B", str(client / "mcp_server.py")]
+    old_script = str(legacy / "mcp_server.py")
+    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
     def current():
         listing = subprocess.run([cli, "mcp", "list", "--json"], timeout=40, capture_output=True, check=True)
@@ -276,10 +331,15 @@ def connect_codex(home, mod):
         subprocess.run([cli, "mcp", "add", "seapower", "--", sys.executable, *wanted], timeout=40, check=True)
         server = current()
     transport = (server or {}).get("transport", {})
+    if (server and server.get("enabled") and transport.get("type") == "stdio"
+            and Path(transport.get("command", "")) == Path(sys.executable)
+            and transport.get("args") == ["-I", "-B", old_script]):
+        migrate_codex_path(codex, old_script, wanted[-1])
+        server = current()
+        transport = (server or {}).get("transport", {})
     if (not server or not server.get("enabled") or transport.get("type") != "stdio"
             or Path(transport.get("command", "")) != Path(sys.executable) or transport.get("args") != wanted):
         raise RuntimeError("An existing seapower server differs or is disabled. Review it in Codex. No overwrite performed.")
-    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     skill = codex / "skills/seapower-tactical-play"
     if skill.exists():
         print(f"Existing skill left unchanged: {skill}")
@@ -289,11 +349,11 @@ def connect_codex(home, mod):
     print("Codex MCP entry verified. Restart Codex to load the server and skill.")
 
 
-def check(home, mod, engine):
+def check(home, client, engine):
     validate_payload(home / "app/payload")
-    if (mod / "SeaPowerAgentBridge.dll").exists():
-        raise ValueError("Legacy game bridge present. Reinstall Skynet to back it up and disable it.")
-    verify_mcp(mod / "mcp_server.py")
+    if Path((engine / "SkynetMcp.path").read_text("utf-8").strip()) != client:
+        raise ValueError("Commander points to a different client. Reinstall Skynet.")
+    verify_mcp(client / "mcp_server.py")
     try:
         with build_opener(ProxyHandler({})).open("http://127.0.0.1:19080/ping", timeout=3) as response:
             result = json.load(response)
@@ -315,8 +375,9 @@ def check(home, mod, engine):
 def main(action, game, home):
     if sys.version_info < (3, 11):
         raise ValueError("Python 3.11 or newer required.")
-    mod = safe_path(game, "Sea Power_Data/StreamingAssets/dsh-spmcp")
-    roots = {"local": home, "mod": mod, "arena": safe_path(game, "BepInEx/plugins/SkynetCommander")}
+    legacy = safe_path(game, LEGACY)
+    client = safe_path(home, "mcp")
+    roots = {"local": home, "mcp": client, "arena": safe_path(game, "BepInEx/plugins/SkynetCommander")}
     receipt = safe_path(home, "install.json")
     state = {}
     if receipt.exists():
@@ -326,7 +387,12 @@ def main(action, game, home):
     if action == "install":
         install(game, roots, receipt, state.get("files", {}))
     elif action == "uninstall":
+        # Support receipts created before the client moved out of the game.
+        if any(key.startswith("mod/") for key in state["files"]):
+            roots["mod"] = legacy
         uninstall(roots, receipt, state["files"])
+    elif legacy.exists() or "arena/SkynetMcp.path" not in state["files"]:
+        raise ValueError("Legacy client layout detected. Run Install.bat to migrate it to Commander.")
     elif action == "check":
         check_plugin_paths(game, roots["arena"])
         managed = {k: m for k, m in state["files"].items() if k.startswith("arena/")}
@@ -336,9 +402,9 @@ def main(action, game, home):
         if state.get("engine") != "commander" or "arena/SeaPowerAi.PlayerBridge.dll" not in managed:
             raise ValueError("Skynet needs Commander. Run Install.bat again.")
         print(f"Commander OK. Verified {len(managed)} files.")
-        return check(home, mod, roots["arena"])
+        return check(home, client, roots["arena"])
     elif action == "connect":
-        connect_codex(home, mod)
+        connect_codex(home, client, legacy)
     else:
         raise ValueError("Unknown action")
 

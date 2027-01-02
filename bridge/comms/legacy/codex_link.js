@@ -7,9 +7,9 @@ const { spawn } = require('node:child_process');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { parseArgs } = require('node:util');
 
-const commsDir = path.basename(path.dirname(__dirname)).toLowerCase() === 'harness'
-  ? path.resolve(__dirname, '../../comms')
-  : path.resolve(__dirname, '../../../Sea Power_Data/StreamingAssets/dsh-spmcp/comms');
+const commsDir = path.basename(path.resolve(__dirname, '../..')).toLowerCase() === 'harness'
+  ? path.resolve(__dirname, '../../../comms')
+  : path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData/Local'), 'SeaPowerSkynet/mcp/comms');
 
 const options = {
   thread: { type: 'string' },

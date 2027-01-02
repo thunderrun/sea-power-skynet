@@ -30,7 +30,7 @@ src/SettingsWindow.cs 实现草稿、保存/重新读取和小窗口分页；src
 
 ## 部署与验证
 
-正常使用 build.ps1 -Deploy，需退出游戏后加载新 DLL。构建部署保留既有 setting.ini 和 persona.md；本文同步到 <MOD_ROOT>/harness/SETTINGS.md。
+正常使用 Install.bat，需退出游戏后加载新 DLL。构建部署保留既有 setting.ini 和 persona.md；本文同步到 <MOD_ROOT>/harness/SETTINGS.md。
 
 离线检查对真实构建 DLL 验证原子保存失败不损坏原文件、未知配置和注释保留、默认/别名解析、首次安装、重复托管键处理，以及 Inspector 保存和截图读取兼容。验证脚本 test/settings_preferences.ps1 需要现有 PowerShell 7 环境，参数为测试目录、构建 DLL、游戏 Newtonsoft.Json.dll；不修改系统的强名称或安全设置。
 

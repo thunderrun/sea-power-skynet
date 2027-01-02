@@ -1,6 +1,6 @@
 # 第一层 · 接口层
 
-> **旧版接口记录。** Skynet 2 使用 Commander 的 `SurfaceCommandBroker`。用根目录的 `Install.bat` 安装，启动后运行 `Check.bat` 检查程序集和版本。[当前构建步骤](../../tools/README.md) · [命令示例](../../arena/SKYNET_MCP.md)
+> Skynet 2 使用 Commander 的 `SurfaceCommandBroker`。用根目录的 `Install.bat` 安装，启动后运行 `Check.bat` 检查程序集和版本。以下技术记录包含早期版本的实测数据。
 
 [文档索引](README.md) · [第二层：转译](layer2_translation.md) · [部署](DEPLOY.md)
 
@@ -10,7 +10,7 @@
 
 第一层负责 Unity 游戏对象的读取和命令提交。第四层 Noesis 界面同样运行在现有 DLL 内，但交互职责单独归类，不属于接口层的业务职责。第一层的主要职责：
 
-1. **宿主**：Keel 或独立 AnchorChain 通过 `IAnchorChainMod` 入口加载插件，提供一个本地 HTTP 服务（默认 `127.0.0.1:19080`）。
+1. **宿主**：BepInEx 加载 Commander 插件，该插件提供本地 HTTP 服务（默认 `127.0.0.1:19080`）。
 2. **线程闸门**：所有游戏对象访问都必须在主线程执行；HTTP 线程只能投递任务。
 3. **事实来源**：把游戏世界读成 JSON、把命令写回游戏，**不做策略判断**（这是与 legacy 的唯一设计差别，见 §6）。
 
@@ -120,24 +120,15 @@ MCP 对应工具为 `sp_campaign_deployment`、`sp_campaign_ack` 和 `sp_campaig
 
 ## 6. 当前策略与部署
 
-第一层按项目决定放开情报隔离。平台能力、命令参数校验和写入闸门仍由桥接层处理。当前部署更新已有的 `dsh-spmcp` 槽位，插件 ID 为 `dsh.spmcp.bridge`，监听端口为 `19080`。
+Commander 提供玩家一方的观察结果，`SurfaceCommandBroker` 负责检查并提交命令。私有双 AI 对局不启动桌面 MCP 服务。
 
 ## 7. 构建与部署
 
-```powershell
-cd tools\spmcp_v2
-powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1            # 只编译
-powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Deploy    # 部署到 dsh-spmcp（必须先关游戏）
-powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Out ..\..\__scratch\bridge-check\SeaPowerAgentBridge.dll
-```
-
-编译器是 .NET Framework 的 `csc.exe`（C# 5 语法，必须带 `/noconfig`），引用取自 `Sea Power_Data\Managed` 和加载器的 AnchorChain API 程序集。改代码时注意：本仓 `src/*.cs` 行尾**不统一**（`Api.cs` CRLF，`Control/Weapons/Sonobuoy/MapDraw` LF），批量替换脚本必须两种行尾都试。
-
-当前桥接编译目标为 Sea Power 0.9.3。构建优先使用 Keel 自带的 AnchorChain 1.1.0 API，同时保留独立 AnchorChain 的构建路径。构建会输出 Steam build ID（本机有清单时）、游戏程序集 SHA-256、AnchorChain 程序集版本和桥接 stamp。升级游戏或加载器后，先用 `-Out` 隔离编译。DLL、PDB 和 `.build` 会写入指定输出目录。
+从 Skynet 根目录运行 `.\tools\Build-Payload.ps1 -GameDirectory '<SEA_POWER_ROOT>'` 构建。使用随包插件时可跳过编译。退出游戏，运行 `Install.bat` 完成部署。
 
 ## 8. 部署后核验
 
-1. 在游戏模组管理器启用 Keel（或独立 AnchorChain）及实际使用的一份 Bridge。将 Bridge 备份移出模组扫描目录。重启后从 Keel 报告或 AnchorChain 的 `BepInEx/LogOutput.log` 确认桥接只注册一次。再请求 `GET /ping`，检查 `build.stamp` 与 `build.onDiskStamp` 一致，且 `build.staleDll` 为 false。
+1. 在 `BepInEx/LogOutput.log` 中确认 Commander 只加载一次。`GET /ping` 应显示 `engine=commander`、`assembly=SeaPowerAi.PlayerBridge`、`broker=SeaPowerAi.Adapter.Core.SurfaceCommandBroker`。`build.stamp` 应与 `build.onDiskStamp` 一致，且 `build.staleDll` 为 false。
 2. 请求 `GET /diag`、`GET /state` 和 `GET /session`，核验主线程泵、场景和世界代际。
 3. 按 [Watch 契约](#原生触发器契约) 验证登记、命中、落盘与读档失效。
 4. 用一次性测试场景检查航速命令和 HOLD。分别验证 `POST /plot/ruler` 的临时线以及 `sp_plot_ruler` 经 `POST /plot/draw` 创建的标图图形，确认它们在平移和缩放时跟随地图。
@@ -213,10 +204,8 @@ the recovery is finished, or cancel the recall first.
 Three things the live run taught, all fixed in the bridge itself:
 
 - **`GET /ping` now says which build is loaded.** `build.stamp` is the stamp compiled into
-  the assembly; `build.onDiskStamp` is read from `SeaPowerAgentBridge.build` next to the DLL,
-  and `build.staleDll` is true when the file is a later build than the running process. A
-  deploy while the game is open changes the file but not the loaded assembly, and every
-  symptom of that looks like a bug in the new code. `build.ps1` writes the stamp file next to
+  the assembly. Commander reads `build.onDiskStamp` from `SkynetCommander.build` next to the DLL.
+  Restart the game after an update so the loaded assembly matches the installed build.
   the DLL on every compile and copies it on `-Deploy`.
 - **`POST /units/{id}/sonobuoy {"strategy":"order"}` no longer refuses a snapped waypoint.**
   The game's path code may move the task's waypoint, so the read-back compares it with a

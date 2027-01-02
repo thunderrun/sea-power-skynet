@@ -121,7 +121,7 @@ def prepare_lab(lab, *, game=None, native_only=False, payload=None):
         raise ValueError("Commander payload mismatch. Re-extract Skynet.")
     # A routine solo check should not remove a previously prepared companion.
     current = marker.get("commander_sha256", "").lower() == bundle_hash
-    if (current and controller_hash == digest(controller) and not retired.exists()
+    if (current and controller_hash == digest(controller) and not retired.parent.exists()
             and NATIVE <= installed.keys() and (native_only or "runtime/node.exe" in installed)):
         return
     with tempfile.TemporaryDirectory(dir=lab, prefix="arena-stage-") as tmp:
@@ -142,8 +142,12 @@ def prepare_lab(lab, *, game=None, native_only=False, payload=None):
             if digest(staged_controller) != controller_hash:
                 raise ValueError("Controller changed during staging")
             changes.append((controller, staged_controller))
-        if retired.exists():
-            changes.extend((p, None) for p in (retired, retired.with_suffix(".build")) if p.is_file())
+        if retired.parent.exists():
+            # Retire the entire private mod directory, including empty remnants.
+            # The swap loop backs it up with the other lab files for rollback.
+            if retired.parent.resolve() != game.resolve() / "Sea Power_Data/StreamingAssets/dsh-spmcp":
+                raise ValueError("Unexpected legacy lab directory")
+            changes.append((retired.parent, None))
         changes.extend(((destination, stage), (marker_file, new_marker)))
         backup = lab / "backups" / uuid4().hex
         applied = []

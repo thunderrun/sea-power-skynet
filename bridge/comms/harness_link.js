@@ -1562,9 +1562,10 @@ function main() {
   const parsed = parseArgv(process.argv);
   const cli = parsed.cli;
   const cfg = Object.assign({}, DEFAULTS, parsed.cfg);
-  // The bridge appends to <ModDir>/comms/outbox.jsonl, and <ModDir> is the DEPLOYMENT folder -
-  // not this dev tree. Without this rebase the link watched an empty directory while the
-  // player's messages sat in the game folder, so the page said "queued for harness" forever.
+  // Installed under <InstallRoot>/mcp/harness/DSH. Follow Commander's outbox.
+  if (!cfg.outDir && path.basename(path.dirname(__dirname)).toLowerCase() === "harness") {
+    cfg.outDir = path.resolve(__dirname, "../../comms");
+  }
   if (cfg.outDir) {
     const base = cfg.outDir;
     cfg.outbox = path.join(base, "outbox.jsonl");

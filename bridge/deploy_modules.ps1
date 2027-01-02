@@ -26,7 +26,7 @@ foreach($entry in $map.PSObject.Properties) {
 if($ArchiveFlatFiles) {
     if(-not $ArchiveRoot){$ArchiveRoot=Join-Path $here '..\..\__scratch\deploy_backups'}
     $archiveBoundary=[IO.Path]::GetFullPath($ArchiveRoot).TrimEnd('\','/')
-    $archive=Assert-Within (Join-Path $archiveBoundary ('dsh-spmcp-layout-'+(Get-Date -Format 'yyyyMMddHHmmssfff'))) $archiveBoundary
+    $archive=Assert-Within (Join-Path $archiveBoundary ('skynet-mcp-layout-'+(Get-Date -Format 'yyyyMMddHHmmssfff'))) $archiveBoundary
     foreach($name in $map.PSObject.Properties.Name) {
         $old=Assert-Within (Join-Path $moduleRoot $name) $moduleRoot
         if(-not (Test-Path -LiteralPath $old -PathType Leaf)){continue}
