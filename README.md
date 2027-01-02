@@ -6,7 +6,7 @@
 
 **Give your AI the watch. Ask for the log.**
 
-Skynet 2 runs on [Sea Power Commander](arena/). Its BepInEx plugin powers the in-game panel, the MCP tools for Codex and other clients, and both sides of a private AI match. Choose a commander for each side, follow the match at 1× and review the orders and objectives afterward.
+Skynet 2 runs on [Sea Power Commander](arena/). Its BepInEx plugin powers the in-game panel, the MCP tools for Codex and other clients, and both sides of a private AI match. Choose a commander for each side, watch at your own pace and review the orders and objectives afterward.
 
 | Component | What you get |
 | --- | --- |
@@ -14,7 +14,7 @@ Skynet 2 runs on [Sea Power Commander](arena/). Its BepInEx plugin powers the in
 | [Commander](commander/) | The `seapower-tactical-play` skill, references and Python helpers for your agent. |
 | [Headless runner](headless/) | A separate game profile, repeatable runs, simulation logs and campaign reports. |
 | [Skynet Commander](arena/) | The in-game Commander panel, AI on either side, delegation, tactical map, cinematic camera and replays. |
-| [AI vs AI](headless/DUELS.md) | One game at 1× with independent side reports, order receipts and a local match report. |
+| [AI vs AI](headless/DUELS.md) | Player-controlled spectator games and fixed 1× benchmarks with separate side reports, receipts and a local debrief. |
 
 ## Carriers at War · Britain vs Argentina
 
@@ -31,7 +31,9 @@ Use PowerShell 7.4+, Windows x64 and your Steam installation. Use Python 3.11+ o
 
 The model modes use your signed-in `codex.exe` and `agy.exe` and consume account quota. Britain uses a single GPT-6.3 Astra conversation. Argentina uses Helium for a short trial or Neon Orchestrator with Helium for **Live**. The **Team** mode runs separate Neon planner and Helium executor conversations. [Duel setup and scoring](headless/DUELS.md) covers the exact model IDs, limits and replay controls.
 
-Add `-Spectator` to start in borderless fullscreen with a [live spectator map](headless/DUELS.md#follow-a-live-game). Choose **Both sides** for all units, or **Britain** or **Argentina** for one fleet and its contacts. Use `.\Run-Duel.bat -Mode Watch -Spectator` to open the map during an existing match. Each AI still sees only its own side's information.
+Add `-Spectator` to start in borderless fullscreen with a [live spectator map](headless/DUELS.md#follow-a-live-game). After the opening pause, use **Space** to pause or resume, **−** to slow down, **=** to speed up and **I** to return to 1× in Sea Power. Fast playback can cause AI orders to expire. Only fixed 1× games count toward benchmark scores.
+
+Choose **Both sides** for all units, or **Britain** or **Argentina** for one fleet and its contacts. Use `.\Run-Duel.bat -Mode Watch -Spectator` to open the map during an existing match. Each AI still sees only its own side's information.
 
 Run `.\Run-Duel.bat -Mode Watch` in a second terminal for live results. Use `-Mode Report` for an offline debrief and `-Mode Scores` to review local results. Add `-SwapSides` to reverse the fleets for one game. Use `-Paired` for two fresh games with the same settings, one per assignment.
 

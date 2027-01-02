@@ -1,4 +1,4 @@
-"""Run one two-sided Sea Power game at 1x in a private Skynet lab."""
+"""Run a private two-sided Sea Power game with a benchmark or spectator clock."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import time
 from duel_clients import Astra, Antigravity, NEON, HELIUM, check_catalog
 from duel_prompt import prompt, scripted
 from duel_report import write_report
-from runner import Mailbox, advance, has_result, read_json, retry_sharing_violation
+from runner import Mailbox, advance, has_result, observe_spectator, read_json, retry_sharing_violation
 
 SIDES = ("player", "opponent")
 
@@ -79,7 +79,9 @@ def seat_clients(stack, mode, swap):
 
 def clock(box, state, seconds, stop, journal):
     """Only this thread can step or acknowledge the native scenario."""
-    for item in advance(box, state, seconds, min(seconds, 30), 1, ack_messages=True):
+    events = (observe_spectator(box, state, seconds, stop) if getattr(box, "spectator", False)
+              else advance(box, state, seconds, min(seconds, 30), 1, ack_messages=True))
+    for item in events:
         append(journal, item)
         data = item["data"]
         state.update(data["status"])
@@ -104,8 +106,9 @@ def player_receipts(results):
 
 
 class Seat:
-    def __init__(self, folder, side, client, scenario, interval):
+    def __init__(self, folder, side, client, scenario, interval, *, interactive=False):
         self.directory = folder / "arena" / side
+        self.interactive = interactive
         self.side, self.client, self.scenario, self.interval = side, client, scenario, interval
         self.bound = None
         self.obs = None
@@ -137,7 +140,9 @@ class Seat:
             raise RuntimeError("Wrong side or changed live session")
         self.bound = key
         r = obs["report"]
-        if r["simulation_rate"] not in (0, 1) or not math.isfinite(r["simulation_s"]):
+        rate = r["simulation_rate"]
+        if (not math.isfinite(rate) or rate < 0 or (not self.interactive and rate not in (0, 1))
+                or not math.isfinite(r["simulation_s"])):
             raise RuntimeError("Invalid game clock")
         if self.obs and r["simulation_s"] < self.obs["report"]["simulation_s"]:
             raise RuntimeError("Side clock reversed")
@@ -147,7 +152,7 @@ class Seat:
         self.metrics["max_contacts"] = max(self.metrics["max_contacts"], r.get("reported_contacts", 0))
         if self.client is None and self.batch:
             self.readback(r)
-        return r["simulation_rate"] == 1
+        return rate > 0
 
     def readback(self, report):
         order = self.batch["orders"][0]
@@ -193,7 +198,8 @@ class Seat:
         detailed = self.metrics["decisions"] % 8 == 0 or bool(units - self.units) or self.errors > 0
         self.units, self.tracks = units, tracks
         if self.client:
-            content = prompt(self.scenario, self.side, r, self.previous, detailed, self.interval)
+            content = prompt(self.scenario, self.side, r, self.previous, detailed, self.interval,
+                             interactive=self.interactive)
             if opening:
                 content = "Opening briefing. Queue your first orders for when the game begins at 1x.\n" + content
             self.future = pool.submit(self.client.ask, content, 420 if opening else 300)
@@ -249,7 +255,7 @@ class Seat:
                      "submitted_s": self.obs["report"]["simulation_s"],
                      "response_s": self.response_times[-1], "orders": message["orders"], "note": message["note"]})
 
-    def receive(self, log):
+    def receive(self, log, *, paused=False):
         if not self.pending:
             return
         reply = read_optional(self.directory / "reply.json")
@@ -267,6 +273,10 @@ class Seat:
             print(f"{self.last_s:8.1f}s {self.side:8s} #{self.pending}  "
                   + (", ".join(f"{r.get('op', 'batch')} {r['status']}" for r in self.previous) or "hold"), flush=True)
             self.pending = None
+        elif paused:
+            # The host defers unclaimed requests until the clock is running.
+            # Keep the original request and give it a full timeout on resume.
+            self.sent = time.monotonic()
         elif time.monotonic() - self.sent > 40:
             raise TimeoutError(f"{self.side} missing order receipt. No resend.")
 
@@ -323,20 +333,32 @@ def wait_for_seats(seats, timeout=30):
     raise TimeoutError("Both sides must be attached before unpausing")
 
 
+def synchronized(seats, interactive):
+    # The two 1 Hz observations can be a frame apart even on the same clock.
+    # Keep the benchmark's original tolerance, allow two real seconds of
+    # skew at high rates, and always enforce freshness in Seat.refresh().
+    reports = [s.obs["report"] for s in seats]
+    tolerance = max(3, 2 * max(r["simulation_rate"] for r in reports)) if interactive else 3
+    return abs(reports[0]["simulation_s"] - reports[1]["simulation_s"]) <= tolerance
+
+
 def run(box, run, mode, seconds, interval, seed, swap=False):
     launch = read_json(run / "launch.json")
     if launch["run_id"] != box.run_id or box.path.resolve() != (run / "mailbox").resolve():
         raise ValueError("Expected the launch record for this game")
     scenario = Path(launch["mission"]).name
+    interactive = getattr(box, "spectator", False)
+    if launch.get("spectator", False) is not interactive:
+        raise ValueError("Spectator setting disagrees with the game launch")
     summary = {"run_id": box.run_id, "scenario": scenario, "mode": mode, "seed": seed,
                "speed": 1, "limit_s": seconds, "review_interval_s": interval, "winner": None, "state": "starting",
-               "swapped": swap, "spectator": launch.get("spectator", False),
+               "swapped": swap, "spectator": interactive, "clock_mode": "interactive" if interactive else "benchmark",
                "build": build_info(run.parents[1], launch["mission"])}
     summary_path = run / "duel.json"
     if summary_path.exists():
         raise ValueError("Run already has a duel record")
     publish(summary_path, summary)
-    if getattr(box, "spectator", False):
+    if interactive:
         # The map tails local replay files. It has no control connection to the game.
         viewer = Path(__file__).with_name("duel_spectator.py")
         with (run / "spectator.log").open("w", encoding="utf-8") as out:
@@ -350,10 +372,11 @@ def run(box, run, mode, seconds, interval, seed, swap=False):
             journal = stack.enter_context((run / "journal.jsonl").open("x", encoding="utf-8"))
             log = stack.enter_context((run / "decisions.jsonl").open("x", encoding="utf-8"))
             clients = seat_clients(stack, mode, swap)
-            seats = [Seat(box.path, side, clients[side], scenario, interval) for side in SIDES]
+            seats = [Seat(box.path, side, clients[side], scenario, interval, interactive=interactive) for side in SIDES]
             state = box.load(seed)
             append(journal, {"op": "status", "data": state})
-            print(f"Loaded {scenario}, {mode}, 1x, seed {seed}", flush=True)
+            timing = "player-controlled clock" if interactive else "1x"
+            print(f"Loaded {scenario}, {mode}, {timing}, seed {seed}", flush=True)
             wait_for_seats(seats)
             print("Both side links attached during opening pause.", flush=True)
             pool = stack.enter_context(ThreadPoolExecutor(max_workers=3))
@@ -381,21 +404,21 @@ def run(box, run, mode, seconds, interval, seed, swap=False):
             ticking = pool.submit(clock, box, state, seconds, stop, journal)
             stale, update = time.monotonic(), 0
             while not ticking.done():
+                paused = interactive and box.viewer_paused
                 for seat in seats:
-                    seat.receive(log)
+                    seat.receive(log, paused=paused)
                 ready = [s.refresh() for s in seats]
                 now = time.monotonic()
-                if all(ready):
-                    times = [s.obs["report"]["simulation_s"] for s in seats]
-                    if max(times) - min(times) <= 3:
-                        stale = now
-                        for seat in seats:
-                            seat.collect(log)
-                            seat.start(pool, target - max(times))
-                if getattr(box, "viewer_paused", False):
+                if paused:
                     stale = now
+                elif all(ready) and synchronized(seats, interactive):
+                    stale = now
+                    remaining = target - max(s.obs["report"]["simulation_s"] for s in seats)
+                    for seat in seats:
+                        seat.collect(log)
+                        seat.start(pool, remaining)
                 if now - stale > 28:
-                    raise TimeoutError("Lost synchronized 1x observations from the two sides")
+                    raise TimeoutError("Lost synchronized observations from the two sides")
                 if now - update >= 5:
                     summary.update(native=dict(state), seats={s.side: s.stats() for s in seats})
                     publish(summary_path, summary)

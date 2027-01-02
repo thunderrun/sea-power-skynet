@@ -44,7 +44,7 @@ def assess(folder, match):
     report = read_json(path)
     if any(report.get(k) != match.get(k) for k in (
             "run_id", "state", "mode", "scenario", "native", "seed", "winner", "swapped", "build",
-            "speed", "review_interval_s", "limit_s")):
+            "clock_mode", "speed", "review_interval_s", "limit_s")):
         return {"state": "unverified"}
     row = {"state": "unverified", "swapped": match.get("swapped", False),
            "elapsed_s": round(match["native"]["elapsed_seconds"], 1),
@@ -54,15 +54,27 @@ def assess(folder, match):
                             "median_response_s": report["seats"][side]["median_response_s"],
                             "recorded_losses": len(report["seats"][side]["trace"]["losses"])}
                      for side, s in match["seats"].items()}}
-    row["clock_verified"] = report.get("clock_verified") is True and match.get("speed") == 1
+    interactive = match.get("clock_mode") == "interactive"
+    row["clock_verified"] = not interactive and report.get("clock_verified") is True and match.get("speed") == 1
     row["models_verified"] = checked_models(match)
     row["broker_verified"] = report.get("broker_verified") is True
+    winner = {"Victory": "player", "Defeat": "opponent"}.get(match["native"].get("mission_status"))
+    if interactive:
+        # Keep the native result visible without assigning a benchmark win
+        # or including this run in a paired comparison.
+        row["state"] = "interactive"
+        if state == "time_limit":
+            row["outcome"] = "time limit"
+        elif winner and match.get("winner") == winner:
+            row["outcome"] = f"{winner} won"
+        else:
+            row["outcome"] = "no verdict"
+        return row
     if state == "time_limit":
         row["state"] = "time_limit"
         return row
     if not row["clock_verified"] or not row["models_verified"] or not row["broker_verified"]:
         return row
-    winner = {"Victory": "player", "Defeat": "opponent"}.get(match["native"].get("mission_status"))
     if winner and match.get("winner") == winner:
         row["state"] = "decided"
         row["winner"] = "codex" if match["seats"][winner]["model"] == ASTRA else "antigravity"
@@ -115,7 +127,8 @@ def main():
     path = lab / "scores.json"
     replace_text(path, json.dumps(board, ensure_ascii=False, allow_nan=False, indent=2))
     for match in board["matches"]:
-        print(f'{match["run_id"]}  {match.get("mode", "-"):7s}  {match["state"]:12s}  {match.get("winner", "")}')
+        outcome = match.get("outcome", match.get("winner", ""))
+        print(f'{match["run_id"]}  {match.get("mode", "-"):7s}  {match["state"]:12s}  {outcome}')
     for mode, wins in board["wins"].items():
         if wins:
             print(f'{mode} native wins   Codex {wins.get("codex", 0)}   Antigravity {wins.get("antigravity", 0)}')

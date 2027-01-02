@@ -16,7 +16,8 @@ class ScoreTests(unittest.TestCase):
         self.lab = Path(temp.name).resolve()
 
     def trial(self, *, swap=False, seed=1982, expected="player", result="Victory",
-              state="mission_result", confirmed=True, clock=True, broker=True, build="a", model=ORCHESTRATOR):
+              state="mission_result", confirmed=True, clock=True, broker=True, build="a", model=ORCHESTRATOR,
+              interactive=False):
         folder = self.lab / "runs" / uuid.uuid4().hex
         folder.mkdir(parents=True)
         seat = {"received": 2, "model_confirmed": True, "statuses": {"accepted": 1}, "submitted_orders": 1}
@@ -27,6 +28,8 @@ class ScoreTests(unittest.TestCase):
                 "build": dict.fromkeys(BUILD_KEYS, build), "state": state, "winner": expected, "swapped": swap,
                 "review_interval_s": 60, "limit_s": 10800, "native": {"mission_status": result, "elapsed_seconds": 150},
                 "seats": {"player": team if swap else single, "opponent": single if swap else team}}
+        if interactive:
+            data.update(clock_mode="interactive", spectator=True)
         (folder / "duel.json").write_text(json.dumps(data))
         data["clock_verified"] = clock
         data["broker_verified"] = broker
@@ -66,6 +69,28 @@ class ScoreTests(unittest.TestCase):
         self.trial(swap=True, build="b")
         self.trial(swap=True, seed=2026)
         self.assertEqual(scoreboard(self.lab)["matched_blocks"], [])
+
+    def test_interactive_runs_have_native_results_but_no_benchmark_wins_or_pairs(self):
+        self.trial()
+        # Even a stale debrief claiming clock verification must not admit a
+        # player-controlled run to a matched block with the fixed-speed game.
+        self.trial(interactive=True, swap=True, clock=True)
+        self.trial(interactive=True, result="Defeat", expected="opponent", clock=False)
+        self.trial(interactive=True, result="InProgress", expected=None, state="time_limit")
+        board = scoreboard(self.lab)
+        self.assertEqual(board["counts"], {"decided": 1, "interactive": 3})
+        self.assertEqual(board["wins"]["live"], {"codex": 1})
+        self.assertEqual(board["matched_blocks"], [])
+        watched = [m for m in board["matches"] if m["state"] == "interactive"]
+        self.assertCountEqual([m["outcome"] for m in watched], ["player won", "opponent won", "time limit"])
+        self.assertFalse(any(m["clock_verified"] for m in watched))
+
+    def test_debrief_must_agree_with_referee_clock_mode(self):
+        path = self.trial() / "debrief.json"
+        data = json.loads(path.read_text())
+        data["clock_mode"] = "interactive"
+        path.write_text(json.dumps(data))
+        self.assertEqual(scoreboard(self.lab)["counts"], {"unverified": 1})
 
 
 if __name__ == "__main__":

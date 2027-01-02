@@ -31,6 +31,8 @@ public sealed class ScenarioController : BaseUnityPlugin
     private bool bridgeEnabled;
     private bool campaignMode;
     private bool spectator, startNoticeDismissed;
+    private double? spectatorEnd;
+    private bool spectatorFinished;
     private readonly HashSet<Guid> handled = new HashSet<Guid>();
 
     private void Awake()
@@ -91,6 +93,7 @@ public sealed class ScenarioController : BaseUnityPlugin
     {
         double now = Time.realtimeSinceStartupAsDouble;
         if (phase == "waiting_for_menu" || phase == "loading") AdvanceLoad(now);
+        if (spectatorEnd.HasValue && !spectatorFinished) ObserveSpectator();
         if (stepId != null) AdvanceStep(now);
         if (now < pollAt) return;
         pollAt = now + pollInterval;
@@ -138,8 +141,22 @@ public sealed class ScenarioController : BaseUnityPlugin
                 phase = "waiting_for_menu";
                 Reply(id, Status());
                 break;
+            case "spectate":
+                if (!spectator || spectatorEnd.HasValue || phase != "mission" || !WorldReady())
+                    throw new InvalidOperationException("Expected a fresh spectator mission.");
+                if (request["seconds"]?.Type != JTokenType.Integer ||
+                    (int)request["seconds"] < 1 || (int)request["seconds"] > 43200)
+                    throw new InvalidDataException("Invalid spectator time limit.");
+                spectatorEnd = GameTime.missionElapsedTime + (int)request["seconds"];
+                if (ResultReason() == null)
+                {
+                    PlayBriefing();
+                    if (!MessagePaused()) GameTime.SetTimeCompression(1);
+                }
+                Reply(id, Status());
+                break;
             case "step":
-                if (phase != "mission" || !WorldReady() || stepId != null)
+                if (spectator || phase != "mission" || !WorldReady() || stepId != null)
                     throw new InvalidOperationException("A loaded, idle mission is required.");
                 StartStep(id, request);
                 break;
@@ -223,6 +240,42 @@ public sealed class ScenarioController : BaseUnityPlugin
         phase = "load_failed";
     }
 
+    private static void PlayBriefing()
+    {
+        if (Singleton<MenuSystemViewModel>.InstanceExists(false) &&
+            Singleton<MenuSystemViewModel>.Instance.CurrentWindow is MissionBriefView view &&
+            view.DataContext is MissionBriefViewModel briefing && briefing.PlayCommand?.CanExecute(null) == true)
+            briefing.PlayCommand.Execute(null);
+    }
+
+    // One start, then the stock UI owns the clock until the result or time limit.
+    // In particular, a sampling interval must never pause, resume or reset the rate.
+    private void ObserveSpectator()
+    {
+        if (!WorldReady())
+        {
+            phase = "world_closed";
+            spectatorFinished = true;
+            return;
+        }
+        if (ResultReason() != null || GameTime.missionElapsedTime >= spectatorEnd.Value)
+        {
+            spectatorFinished = true;
+            if (!GameTime.IsPaused()) GameTime.Pause(muteSounds: false);
+            return;
+        }
+        if (!startNoticeDismissed && GameTime.missionElapsedTime < 90 && !MessagePaused()
+            && Singleton<WindowHostManager>.InstanceExists(false)
+            && Singleton<WindowHostManager>.Instance.CurrentHost?.Windows?.OfType<Modal>().LastOrDefault()
+                is RichMissionMessageModal intro && !intro.HasSecondaryAction &&
+            string.Equals(intro.ActionMessage?.ToString()?.Trim(), "Start mission", StringComparison.OrdinalIgnoreCase) &&
+            intro.ActionCommand?.CanExecute(null) == true)
+        {
+            startNoticeDismissed = true;
+            intro.ActionCommand.Execute(null);
+        }
+    }
+
     private void StartStep(string id, JObject request)
     {
         if (request["seconds"] == null || (request["seconds"].Type != JTokenType.Integer &&
@@ -240,18 +293,13 @@ public sealed class ScenarioController : BaseUnityPlugin
             Reply(id, new { reason = result, status = Status() });
             return;
         }
-        // Accept the normal mission briefing using its own Play button.
-        if (Singleton<MenuSystemViewModel>.InstanceExists(false) &&
-            Singleton<MenuSystemViewModel>.Instance.CurrentWindow is MissionBriefView view &&
-            view.DataContext is MissionBriefViewModel briefing && briefing.PlayCommand?.CanExecute(null) == true)
-            briefing.PlayCommand.Execute(null);
+        PlayBriefing();
 
         if (MessagePaused())
         {
             Reply(id, new { reason = "message_pause", status = Status() });
             return;
         }
-        if (spectator && speed != 1) throw new InvalidOperationException("Spectator games run at 1x.");
         stepTarget = GameTime.missionElapsedTime + seconds;
         double now = Time.realtimeSinceStartupAsDouble;
         deadline = now + Math.Max(30, seconds * 1.5);
@@ -303,7 +351,18 @@ public sealed class ScenarioController : BaseUnityPlugin
             input.IsInPauseMode.Value = false;
             mode = "message_flags";
         }
-        if (!GameTime.IsPaused()) GameTime.Pause(muteSounds: false);
+        if (spectator)
+        {
+            // Some notifications clear the message flag but leave the clock stopped.
+            // Resume the stored native rate only after the last such notice closes.
+            var input = Singleton<InputHandler>.Instance;
+            if (!spectatorFinished && ResultReason() == null && GameTime.IsPaused() &&
+                !input.IsInMessagePauseMode && !input.IsInPauseMode.Value && !input.menuOpen &&
+                Singleton<WindowHostManager>.InstanceExists(false) &&
+                Singleton<WindowHostManager>.Instance.CurrentHost?.Windows?.OfType<Modal>().Any() == false)
+                GameTime.UnPause();
+        }
+        else if (!GameTime.IsPaused()) GameTime.Pause(muteSounds: false);
         return new { acknowledged = true, reason = mode, status = Status() };
     }
 
@@ -313,17 +372,6 @@ public sealed class ScenarioController : BaseUnityPlugin
         string reason = ready ? ResultReason() : "world_closed";
         if (reason == null)
         {
-            if (spectator && !startNoticeDismissed && GameTime.missionElapsedTime < 90 && !MessagePaused()
-                && Singleton<WindowHostManager>.InstanceExists(false)
-                && Singleton<WindowHostManager>.Instance.CurrentHost?.Windows?.OfType<Modal>().LastOrDefault()
-                    is RichMissionMessageModal intro && !intro.HasSecondaryAction &&
-                string.Equals(intro.ActionMessage?.ToString()?.Trim(), "Start mission", StringComparison.OrdinalIgnoreCase) &&
-                intro.ActionCommand?.CanExecute(null) == true)
-            {
-                startNoticeDismissed = true;
-                intro.ActionCommand.Execute(null);
-            }
-            if (spectator && GameTime.TimeCompression > 1) GameTime.SetTimeCompression(1);
             if (MessagePaused()) reason = "message_pause";
             else if (GameTime.missionElapsedTime >= stepTarget) reason = "target_reached";
             else if (GameTime.IsPaused()) reason = "paused";
@@ -367,6 +415,7 @@ public sealed class ScenarioController : BaseUnityPlugin
         }
         return new {
             campaign_ready = campaignReady,
+            spectator_finished = spectatorFinished,
             display_mode = spectator ? UnityEngine.Screen.fullScreenMode.ToString() : null,
             display_width = spectator ? UnityEngine.Screen.width : 0,
             display_height = spectator ? UnityEngine.Screen.height : 0,

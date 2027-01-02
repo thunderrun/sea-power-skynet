@@ -82,6 +82,37 @@ test('only the current side owns actor IDs and the clock stays at one',async()=>
   assert.equal(calls.length,1);
 });
 
+test('spectator clock permits fractional and fast running rates only in the private arena',async()=>{
+  const oldArena=process.env.SKYNET_ARENA,oldViewer=process.env.SEAPOWER_LAB_SPECTATOR;
+  const live={playEnabled:true,state:{session:'s',capturedAt:Date.now()},snapshot:{
+    session_id:'l',simulation_rate:0.5,simulation_s:15,own_units:[{actor_id:'actor-1'}]},
+    setUnitSpeed:()=>true};
+  const cmd={tool:'act',actor_id:'actor-1',action:{op:'set_unit_speed',speed_knots:18}};
+  const send=()=>applyOrder(live as unknown as LiveSession,'s','l',cmd,10);
+  try{
+    process.env.SEAPOWER_LAB_SPECTATOR='1';
+    delete process.env.SKYNET_ARENA;
+    await assert.rejects(send(),/1x/);
+    process.env.SKYNET_ARENA='1';
+    for(const rate of [0.1,0.5,1,2,10,100]){
+      live.snapshot.simulation_rate=rate;
+      assert.equal(await send(),true);
+    }
+    for(const rate of [0,-1,Infinity,NaN]){
+      live.snapshot.simulation_rate=rate;
+      await assert.rejects(send(),/unpaused/);
+    }
+    live.snapshot.simulation_rate=10;
+    live.snapshot.simulation_s=131;
+    await assert.rejects(send(),/Expired/);
+    live.snapshot.session_id='wrong';
+    await assert.rejects(send(),/link/);
+  }finally{
+    if(oldArena===undefined)delete process.env.SKYNET_ARENA;else process.env.SKYNET_ARENA=oldArena;
+    if(oldViewer===undefined)delete process.env.SEAPOWER_LAB_SPECTATOR;else process.env.SEAPOWER_LAB_SPECTATOR=oldViewer;
+  }
+});
+
 test('latency inside an order batch cannot extend its expiry or cross an active link',async()=>{
   const calls:unknown[][]=[];
   const live={playEnabled:true,state:{session:'s',capturedAt:Date.now()},snapshot:{

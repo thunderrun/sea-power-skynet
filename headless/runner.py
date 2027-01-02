@@ -87,6 +87,48 @@ def has_result(state):
     return state.get("mission_ended") is True or state.get("mission_status") in ("Victory", "Defeat")
 
 
+def observe_spectator(mailbox, state, seconds, stop):
+    """Start once. Poll in real time so a long pause or 0.1× never times out a step."""
+    if not mailbox.spectator:
+        raise ValueError("Expected an interactive spectator mailbox")
+    if has_result(state):
+        return
+    elapsed = state["elapsed_seconds"]
+    status = mailbox.request("spectate", seconds=seconds)
+    last_sample, last_rate = -math.inf, None
+    message_handled = False
+    try:
+        while True:
+            if status["phase"] != "mission":
+                raise RuntimeError("Spectator left the mission")
+            now, rate = status["elapsed_seconds"], status["speed"]
+            if not math.isfinite(now) or now < elapsed or not math.isfinite(rate) or rate < 0:
+                raise RuntimeError("Invalid spectator clock")
+            elapsed = now
+            finished = status["spectator_finished"] or has_result(status)
+            mailbox.viewer_paused = status["paused"] or rate == 0 or status["message_paused"]
+            if finished or rate != last_rate or now - last_sample >= 30:
+                yield {"op": "observe", "data": {"status": status}}
+                last_sample, last_rate = now, rate
+            if finished or stop.is_set():
+                return
+            if status["message_paused"] and not message_handled:
+                # An ordinary notification can be cleared. Leave choices, menus
+                # and manual pauses to the viewer, including a concurrent click.
+                ack = mailbox.request("ack")
+                yield {"op": "ack", "data": ack}
+                status = ack["status"]
+                message_handled = True
+                continue
+            if not status["message_paused"]:
+                message_handled = False
+            if stop.wait(0.4):
+                return
+            status = mailbox.request("status")
+    finally:
+        mailbox.viewer_paused = False
+
+
 def advance(mailbox, state, seconds, interval, speed, ack_messages=False):
     """Observe up to a clock target or the first result, clearing notices only to resume."""
     if has_result(state):
@@ -112,20 +154,6 @@ def advance(mailbox, state, seconds, interval, speed, ack_messages=False):
             acks_without_progress = 0
         elapsed = current
         if receipt["reason"] == "target_reached":
-            continue
-        if receipt["reason"] == "paused" and getattr(mailbox, "spectator", False):
-            # Keep the referee alive if the viewer opens the pause menu.
-            mailbox.viewer_paused = True
-            try:
-                while True:
-                    time.sleep(0.4)
-                    status = mailbox.request("status")
-                    if status.get("phase") != "mission" or has_result(status):
-                        raise RuntimeError("Spectator left the paused mission")
-                    if not status.get("paused") or status.get("message_paused"):
-                        break
-            finally:
-                mailbox.viewer_paused = False
             continue
         if receipt["reason"] == "message_pause" and elapsed >= target:
             return

@@ -6,7 +6,7 @@
 
 **把舰桥交给 AI 值班。回来记得查航海日志。**
 
-Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等客户端的 MCP 工具和独立实验室中的 AI 对战都使用同一套 BepInEx 插件。你可以为双方分别选择 AI，以 1 倍速观战，并在赛后核对命令、目标和损失。
+Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等客户端的 MCP 工具和独立实验室中的 AI 对战都使用同一套 BepInEx 插件。你可以为双方分别选择 AI，自行调整观战速度，并在赛后核对命令、目标和损失。
 
 | 组件 | 用途 |
 | --- | --- |
@@ -14,7 +14,7 @@ Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等�
 | [Commander 指挥技能](commander/) | 给 AI 使用的 `seapower-tactical-play` 技能、参考资料和 Python 辅助脚本。 |
 | [Headless 无窗口运行器](headless/) | 使用独立的游戏配置，支持重复运行、记录模拟时间和生成战役报告。 |
 | [Skynet Commander](arena/) | 在游戏中设置双方 AI，分配舰艇与编队，查看战术地图、电影镜头和回放。 |
-| [AI 对战](headless/DUELS.md) | 双方在同一局游戏中以 1 倍速指挥，各自接收本方情报，赛后可查指令回执和战报。 |
+| [AI 对战](headless/DUELS.md) | 支持自由调速观战和固定 1 倍速基准测试。双方各自接收本方情报，赛后可查指令回执和战报。 |
 
 ## 福克兰群岛航母对决 · Carriers at War
 
@@ -31,7 +31,9 @@ Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等�
 
 模型对战会使用已登录的 `codex.exe` 和 `agy.exe`，并消耗相应账户的额度。英方由单一 GPT-6.3 Astra 会话指挥。阿方在 **Helium** 短测中只用 Helium，在 **Live** 模式中使用 Neon Orchestrator 和 Helium。**Team** 模式把规划和执行分配给独立的 Neon 和 Helium 会话。[对战指南](headless/DUELS.md) 列出了模型标识、时限和回放方法。
 
-启动对战时加上 `-Spectator`，即可使用无边框全屏模式并打开[实时观战地图](headless/DUELS.md#follow-a-live-game)。**Both sides** 同时显示双方单位，**Britain** 和 **Argentina** 分别显示英国或阿根廷的部队及其探测到的目标。对战开始后也可以运行 `.\Run-Duel.bat -Mode Watch -Spectator` 打开地图。切换观战视角不会改变双方 AI 各自能获取的情报。
+启动对战时加上 `-Spectator`，即可使用无边框全屏模式并打开[实时观战地图](headless/DUELS.md#follow-a-live-game)。双方完成开局决策后，在游戏中按**空格键**暂停或继续，按 **−** 减速，按 **=** 加速，按 **I** 恢复 1 倍速。速度过快可能导致 AI 命令过期。只有固定 1 倍速的对战才计入基准测试成绩。
+
+**Both sides** 同时显示双方单位，**Britain** 和 **Argentina** 分别显示英国或阿根廷的部队及其探测到的目标。对战开始后也可以运行 `.\Run-Duel.bat -Mode Watch -Spectator` 打开地图。切换观战视角不会改变双方 AI 各自能获取的情报。
 
 在第二个终端运行 `.\Run-Duel.bat -Mode Watch` 即可查看实时战况。使用 `-Mode Report` 生成离线战报，使用 `-Mode Scores` 查看本地赛绩。加上 `-SwapSides` 可交换阵营进行一局。`-Paired` 会以相同参数连续运行两局，每局重新启动游戏与模型会话，第二局交换阵营。
 

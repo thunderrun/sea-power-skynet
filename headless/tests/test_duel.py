@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 import uuid
 
-from duel import Seat, build_info, clock, player_receipts, seat_clients, verdict, wait_for_seats
+from duel import Seat, build_info, clock, player_receipts, seat_clients, synchronized, verdict, wait_for_seats
 from duel_clients import Antigravity, HELIUM, NEON, ORCHESTRATOR, catalog_models, client_env, decision
 from duel_prompt import CARRIERS, compact, prompt, scripted
 from duel_replay import copy_recordings, select_run
@@ -245,6 +245,65 @@ class DuelTests(unittest.TestCase):
         with patch("duel.advance", return_value=[{"op": "step", "data": {"status": {}, "requested_speed": 3}}]):
             with self.assertRaisesRegex(RuntimeError, "compression"):
                 clock(None, {}, 10, None, io.StringIO())
+
+    def test_original_speed_restore_failure_is_strict_only_in_benchmarks(self):
+        step = {"op": "step", "data": {"status": {}, "requested_speed": 1,
+                                       "speed_before_pause": 1, "speed_restores": 1}}
+        with patch("duel.advance", return_value=[step]), self.assertRaisesRegex(RuntimeError, "compression"):
+            clock(None, {}, 10, None, io.StringIO())
+        state = {}
+        events = [{"op": "observe", "data": {"status": {"speed": speed}}} for speed in (1, 0.5, 0, 20)]
+        stop = Mock()
+        stop.is_set.return_value = False
+        with patch("duel.advance", side_effect=AssertionError("stepped an interactive clock")), \
+                patch("duel.observe_spectator", return_value=events):
+            clock(Mock(spectator=True), state, 10, stop, io.StringIO())
+        self.assertEqual(state["speed"], 20)
+
+    def test_only_running_fresh_interactive_seats_can_act_at_different_speeds(self):
+        seat = Seat(self.path, "player", None, CARRIERS, 90, interactive=True)
+        seat.directory.mkdir(parents=True)
+        def put(rate, age=0):
+            obs = dict(side="player", session="s", link="l", captured=(time.time()-age)*1000,
+                       report=dict(picture(), simulation_rate=rate))
+            (seat.directory/"observation.json").write_text(json.dumps(obs))
+        for rate in (0.1, 0.5, 1, 10, 100):
+            put(rate)
+            self.assertTrue(seat.refresh())
+        put(0)
+        self.assertFalse(seat.refresh())
+        put(2, age=10)
+        self.assertFalse(seat.refresh())
+        for rate in (float("nan"), -1):
+            put(rate)
+            with self.assertRaisesRegex(RuntimeError, "clock"):
+                seat.refresh()
+        put(5)
+        with self.assertRaisesRegex(RuntimeError, "clock"):
+            Seat(self.path, "player", None, CARRIERS, 90).refresh()
+
+    def test_high_compression_allows_short_sampling_skew_but_not_desync(self):
+        seats = [Mock(obs={"report": dict(simulation_rate=20, simulation_s=t)}) for t in (40, 60)]
+        self.assertTrue(synchronized(seats, True))
+        self.assertFalse(synchronized(seats, False))
+        seats[1].obs["report"]["simulation_s"] = 90
+        self.assertFalse(synchronized(seats, True))
+
+    def test_pause_excludes_waiting_time_without_resending_orders(self):
+        seat = Seat(self.path, "opponent", None, CARRIERS, 60, interactive=True)
+        seat.pending, seat.sent, seat.bound = 1, time.monotonic() - 70, ("a", "b")
+        seat.receive(io.StringIO(), paused=True)
+        seat.receive(io.StringIO())
+        self.assertEqual(seat.pending, 1)
+        self.assertFalse((seat.directory/"request.json").exists())
+
+    def test_interactive_prompt_reports_rate_without_claiming_one_speed(self):
+        r = dict(picture(), simulation_rate=0.5)
+        for detailed in (True, False):
+            content = prompt(CARRIERS, "player", r, [], detailed, 90, interactive=True)
+            self.assertIn("0.5x", content)
+            self.assertNotIn("continuously at 1x", content)
+            self.assertNotIn("SECRET", content)
 
     def test_replay_snapshot_cannot_edit_original_or_select_external_path(self):
         folder = self.path / "runs" / uuid.uuid4().hex

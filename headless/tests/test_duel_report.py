@@ -147,6 +147,28 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "open decision"):
             analyze(self.folder)
 
+    def test_interactive_clock_distinguishes_player_control_from_verified_1x(self):
+        self.state.update(spectator=True, speed=1)
+        self.save()
+        self.assertTrue(analyze(self.folder)["clock_verified"])  # Previous fixed-speed spectator format.
+        self.state.update(clock_mode="interactive", state="running")
+        self.save()
+        report = analyze(self.folder)
+        self.assertFalse(report["clock_verified"])
+        live = html(report, watching=True)
+        self.assertIn("Player-controlled clock", live)
+        self.assertNotIn("1× requested", live)
+        for path in self.trace.values():
+            with path.open("ab") as stream:
+                stream.write(lines(frame(3, 35, rate=0), frame(4, 36, rate=.5), frame(5, 45, rate=10)))
+        self.state.update(state="mission_result", winner="player")
+        self.save()
+        final = write_report(self.folder).read_text("utf-8")
+        self.assertIn("Britain won", final)
+        self.assertIn("Peak recorded speed 10×", final)
+        self.assertIn("Excluded from benchmark scores", final)
+        self.assertNotIn("1× verified", final)
+
     def test_spectator_reads_only_active_matches_and_stops_at_verdict(self):
         with self.assertRaisesRegex(ValueError, "No active"):
             select_run(self.lab, watching=True)

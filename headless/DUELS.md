@@ -1,6 +1,6 @@
 # Two commanders in one Sea Power game
 
-Run the included **Carriers at War** example from the Skynet root. The referee loads the British 1982 South Atlantic scenario in one private instance, gives each side its own command link and controls the shared clock. A running Steam match and its saves are separate.
+Run the included **Carriers at War** example from the Skynet root. The referee loads the British 1982 South Atlantic scenario in one private instance and gives each side its own command link. Start with `-Spectator` to control the clock yourself. A running Steam match and its saves are separate.
 
 ## First run
 
@@ -48,7 +48,7 @@ The default is `original/missions/Campaign Scenarios/South Atlantic 1982/Carrier
 
 1. Both Commander links must attach at time zero. The two clients independently prepare opening orders during the briefing pause. The game starts when both have answered. The first orders are sent after the clock starts.
 2. Each client sees only its own detached Commander report, known contacts and previous receipts. Both MCP transports, live web controls and the built-in opposing brief writer are disabled in a duel. The referee has access to both sides' files. Treat it as trusted local software.
-3. Both sides run at **1×**. The native controller acknowledges ordinary notices and checks the clock in short steps. No side receives a time control. After the opening, game time continues while models think. The normal review period is 90 simulated seconds. A new track or unit can bring a review forward, with the same minimum interval on both sides. Each side has at most one pending decision.
+3. **Benchmark games** run at a fixed **1×**. In **spectator games**, the viewer controls the speed for both sides. Neither AI receives a time control. The normal review period is 90 simulated seconds. A new track or unit can bring a review forward, with the same minimum interval on both sides. Each side has at most one pending decision.
 4. A batch can contain up to 12 game orders. The host checks the side, session, live link, actor, action schema and clock. Orders older than 120 game seconds expire. The referee never retries a batch with an unknown outcome. The transport supports route and formation orders, sensors, doctrine, aircraft, submarine controls, identification, targeting, countermeasures and wire guidance. The normal interactive Theater has additional read and analysis tools.
 5. Sea Power's native Victory or Defeat determines the winner from the player perspective. A time limit, driver failure or missing record cannot award victory. Counts of accepted orders do not prove their effects. A unit disappearing from a plot alone does not count as a loss.
 
@@ -62,7 +62,11 @@ Add `-Spectator` when starting a duel to open the private copy of Sea Power in b
 .\Run-Duel.bat -Mode Live -SwapSides -Spectator
 ```
 
-The game waits for both opening decisions before advancing at 1×. **F6** toggles the cinematic camera, initially set to cover both fleets. The game's tactical map keeps the player side's contact filters. Use **Alt+Tab** to switch between the game and the read-only browser map.
+The game waits for both opening decisions and starts at **1×**. After that, use the time controls inside Sea Power. The default keys are **Space** to pause or resume, **−** to slow down, **=** to speed up and **I** to return to 1×. The game can still adjust its own speed for events. The referee waits through player pauses and checks the time limit in simulated seconds. No new reviews start during a pause. A model already thinking can finish its answer while paused.
+
+Fast playback leaves the models less time to respond. At 10×, the 120-game-second order expiry window is only 12 real seconds. Skynet drops stale orders and asks for a fresh decision. For a scored 1× benchmark, start without `-Spectator`. Interactive games keep their result and replay but are excluded from benchmark wins and paired comparisons. Attaching a browser map with `-Mode Watch` does not change the clock mode of an existing game.
+
+**F6** toggles the cinematic camera, initially set to cover both fleets. The game's tactical map keeps the player side's contact filters. Use **Alt+Tab** to switch between the game and the read-only browser map.
 
 - **Both sides** opens by default. Teal triangles mark British units and orange diamonds mark Argentine units. This view uses each side's own recorded positions and omits estimated contacts to avoid showing the same unit twice.
 - **Britain** and **Argentina** each show that fleet and its reported contacts. Changing the view leaves the commanders' observations, orders and side assignments unchanged.

@@ -187,7 +187,9 @@ def analyze(folder, traces=None):
     summary["broker_verified"] = all(summary["seats"][side]["broker"]["verified"] for side in SIDES)
     steps = [r["data"] for r in rows(folder/"journal.jsonl") if r["op"] == "step"]
     summary["clock_steps"] = len(steps)
-    summary["clock_verified"] = bool(steps) and all(
+    # An interactive clock is outside the 1× benchmark even if all sampled
+    # frames happened to be at its opening speed.
+    summary["clock_verified"] = summary.get("clock_mode") != "interactive" and bool(steps) and all(
         step.get("requested_speed") == 1 and step.get("speed_before_pause") in (0, 1)
         and step.get("speed_restores", 0) == 0 for step in steps
     ) and all(seat["trace"]["max_rate"] == 1 for seat in summary["seats"].values())
@@ -235,9 +237,15 @@ def html(summary, watching=False):
     }.get(summary["state"], "No verdict")
     build = summary.get("build", {})
     version = f' · Sea Power {build["game_version"]} ({build["game_build"]})' if build else ""
-    speed = "1× verified" if summary["clock_verified"] else "1× requested · awaiting verification"
-    if not summary["clock_verified"] and not refresh:
-        speed = "1× requested · clock unverified"
+    if summary.get("clock_mode") == "interactive":
+        speed = "Player-controlled clock · Excluded from benchmark scores"
+        peak = max(seat["trace"]["max_rate"] for seat in seats.values())
+        if peak:
+            speed += f" · Peak recorded speed {peak:g}×"
+    elif summary["clock_verified"]:
+        speed = "1× verified"
+    else:
+        speed = "1× requested · " + ("awaiting verification" if refresh else "clock unverified")
     horizon = f' / {stamp(summary["limit_s"])}' if refresh else ""
     cards = []
     for side, seat in seats.items():

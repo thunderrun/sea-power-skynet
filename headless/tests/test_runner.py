@@ -2,10 +2,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from runner import MAX_ACKS_WITHOUT_PROGRESS, PROFILE, SPEEDS, Mailbox, advance
+from runner import MAX_ACKS_WITHOUT_PROGRESS, PROFILE, SPEEDS, Mailbox, advance, observe_spectator
 
 
 def step(reason, clock):
@@ -120,23 +120,57 @@ class ScenarioClockTests(unittest.TestCase):
             list(self.observe(game, opt_in=False))
         self.assertEqual(len(game.calls), 1)
 
-    def test_viewer_pause_polls_without_orders_then_resumes_original_target(self):
-        game = ScriptedMailbox(step("paused", 12), dict(phase="mission", paused=True),
-                               dict(phase="mission", paused=False), step("target_reached", 15))
+    @staticmethod
+    def status(t, rate, finished=False, message=False):
+        return {"phase": "mission", "elapsed_seconds": t, "speed": rate, "paused": rate == 0,
+                "spectator_finished": finished, "message_paused": message}
+
+    def watch(self, game, stop=None):
         game.spectator = True
-        with patch("runner.time.sleep", side_effect=lambda _: self.assertTrue(game.viewer_paused)):
-            list(self.observe(game, opt_in=False))
+        if stop is None:
+            stop = Mock()
+            stop.wait.return_value = stop.is_set.return_value = False
+        return list(observe_spectator(game, {"elapsed_seconds": 0}, 200, stop))
+
+    def test_player_controls_all_speeds_and_long_pauses_without_more_steps(self):
+        game = ScriptedMailbox(self.status(0, 1), self.status(1, 0.1), self.status(2, 0.5),
+                               *([self.status(4, 0)] * 160), self.status(5, 5),
+                               self.status(33, 20), self.status(200, 0, finished=True))
+        events = self.watch(game)
+        self.assertEqual(game.calls[0], ("spectate", {"seconds": 200}))
+        self.assertTrue(all(op == "status" for op, _ in game.calls[1:]))
+        self.assertEqual([s["data"]["status"]["speed"] for s in events], [1, 0.1, 0.5, 0, 5, 20, 0])
         self.assertFalse(game.viewer_paused)
-        self.assertEqual([op for op, _ in game.calls], ["step", "status", "status", "step"])
-        self.assertEqual(game.calls[-1][1]["seconds"], 3)
 
     def test_leaving_paused_mission_clears_viewer_flag_and_stops(self):
-        game = ScriptedMailbox(step("paused", 12), dict(phase="menu"))
-        game.spectator = True
-        with patch("runner.time.sleep"), self.assertRaisesRegex(RuntimeError, "left the paused mission"):
-            list(self.observe(game))
+        game = ScriptedMailbox(self.status(12, 0), dict(phase="menu"))
+        with self.assertRaisesRegex(RuntimeError, "left the mission"):
+            self.watch(game)
         self.assertFalse(game.viewer_paused)
-        self.assertEqual([op for op, _ in game.calls], ["step", "status"])
+        self.assertEqual([op for op, _ in game.calls], ["spectate", "status"])
+
+    def test_pause_can_be_cancelled_without_waking_the_game(self):
+        game = ScriptedMailbox(self.status(5, 0))
+        stop = Mock()
+        stop.is_set.return_value = False
+        stop.wait.side_effect = lambda _: game.viewer_paused
+        self.watch(game, stop)
+        self.assertEqual(len(game.calls), 1)
+        self.assertFalse(game.viewer_paused)
+
+    def test_interactive_message_choices_are_left_to_player(self):
+        modal = self.status(5, 0, message=True)
+        game = ScriptedMailbox(modal, {"acknowledged": False, "reason": "choice_required", "status": modal},
+                               modal, self.status(6, 10), self.status(200, 0, finished=True))
+        self.watch(game)
+        self.assertEqual([op for op, _ in game.calls], ["spectate", "ack", "status", "status", "status"])
+
+    def test_spectator_clock_preserves_results_and_rejects_invalid_time(self):
+        for bad in (self.status(5, -1), self.status(5, float("inf")), self.status(1, 1)):
+            with self.assertRaisesRegex(RuntimeError, "Invalid spectator clock"):
+                self.watch(ScriptedMailbox(self.status(4, 1), bad))
+        winner = dict(self.status(10, 0), mission_status="Victory")
+        self.assertEqual(self.watch(ScriptedMailbox(winner))[-1]["data"]["status"], winner)
 
     def test_headless_pause_still_stops_without_polling(self):
         game = ScriptedMailbox(step("paused", 12))

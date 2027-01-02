@@ -1,5 +1,5 @@
 // Local referee transport for Skynet's isolated Unity lab. No game HTTP or file
-// access is delegated to a side. The referee owns both queues and the clock.
+// access is delegated to a side. Only the spectator UI can vary the clock.
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {mkdir,readFile,rename,unlink,writeFile} from 'node:fs/promises';
@@ -27,11 +27,16 @@ export function arenaDirectory(game:string,data:string){
 
 const act=compile(actToolArgs),plan=compile(waypointToolArgs),deck=compile(flightDeckToolArgs);
 const formation=compile(formationToolArgs),wire=compile(controlWireTorpedoToolArgs),mark=compile(markContactToolArgs);
+function interactiveClock(){
+  return process.env.SKYNET_ARENA==='1'&&process.env.SEAPOWER_LAB_SPECTATOR==='1';
+}
 export async function applyOrder(live:LiveSession,session:string,link:string,order:Row,basis?:number){
   const s=live.snapshot;
-  if(!s||live.state.session!==session||s.session_id!==link||!live.playEnabled||s.simulation_rate!==1||
+  const interactive=interactiveClock();
+  if(!s||live.state.session!==session||s.session_id!==link||!live.playEnabled||
+     (interactive?(!Number.isFinite(s.simulation_rate)||s.simulation_rate<=0):s.simulation_rate!==1)||
      !live.state.capturedAt||Date.now()-live.state.capturedAt>5000)
-    throw Error('The active 1x link is required.');
+    throw Error(interactive?'An active, unpaused link is required.':'The active 1x link is required.');
   // A batch can span several snapshots while earlier receipts are pending.
   if(basis!==undefined&&!currentTime(basis,s.simulation_s))throw Error('Expired order.');
   const actor=order.actor_id,unit=s.own_units.find((u:Row)=>u.actor_id===actor);
@@ -175,11 +180,15 @@ export function attachArena(directory:string,player:LiveSession,opponent:LiveSes
         const s=live.snapshot,session=live.state.session;
         if(!s||!session||!live.playEnabled)return;
         const link=s.session_id;
-        if(Date.now()-previous>=950){
+        const interactive=interactiveClock();
+        if(Date.now()-previous>=(interactive&&s.simulation_rate>1?200:950)){
           previous=Date.now();
           await publish(dir,'observation.json',{side,session,link,captured:live.state.capturedAt,
             report:picture(s,c=>live.contactHistory.motion.read(s,c))});
         }
+        // Keep an unclaimed batch in place across a pause. Recheck the side,
+        // live session and simulation age when the player resumes.
+        if(interactive&&s.simulation_rate===0)return;
         const pending=join(dir,'request.json');
         let body:string;
         try{body=await retrySharing(()=>readFile(pending,'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
