@@ -11,7 +11,7 @@ Skynet 2 runs on [Sea Power Commander](arena/). Its BepInEx plugin powers the in
 | Component | What you get |
 | --- | --- |
 | [MCP integration](arena/SKYNET_MCP.md) | Read the player picture, send orders through Commander’s `SurfaceCommandBroker` and check native feedback. |
-| [Commander](commander/) | The `seapower-tactical-play` skill, references and Python helpers for your agent. |
+| [External agent skill](commander/) | Read Commander snapshots, verify orders, manage campaigns and monitor play with `seapower-tactical-play`. |
 | [Headless runner](headless/) | A separate game profile, repeatable runs, simulation logs and campaign reports. |
 | [Skynet Commander](arena/) | The in-game Commander panel, AI on either side, delegation, tactical map, cinematic camera and replays. |
 | [AI vs AI](headless/DUELS.md) | Player-controlled spectator games and fixed 1× benchmarks with separate side reports, receipts and a local debrief. |
@@ -63,6 +63,8 @@ The Python client lives in `%LOCALAPPDATA%\SeaPowerSkynet\mcp` by default. It se
 **Codex** · With `codex.exe` on PATH, double-click **`Connect-Codex.bat`** and restart Codex. This optional step registers the `seapower` MCP server and copies the skill into `$CODEX_HOME\skills\seapower-tactical-play` (default `%USERPROFILE%\.codex\skills`). It leaves an existing skill intact and refuses to replace a different server of the same name.
 
 **Other clients** · Open `%LOCALAPPDATA%\SeaPowerSkynet` and merge the `seapower` entry from `mcp.json` into your client’s MCP settings. A `codex.toml` snippet is also available. For skill-aware clients, copy `app\commander` into the client’s skills folder as `seapower-tactical-play`. See [MCP examples and authority](arena/SKYNET_MCP.md).
+
+**Monitoring** · [Status and watch commands](commander/references/commander.md#monitoring) leave the game untouched by default. Clock changes and dismissal of informational notices require explicit options. The external skill is independent of the in-game commanders and AI duel prompts.
 
 Try this first in a new conversation with your connected agent.
 

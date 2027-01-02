@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Zero-cheat operational CLI for Sea Power via dsh-seapower-mcp HTTP bridge.
+"""Campaign and player-side monitoring CLI for Skynet Commander.
 
 Reads strictly own units (`mine == true`) from GET /units and foreign contacts
 strictly from the player task-force plotting table (GET /tracks).
 
 Usage:
-  python sp_ops.py status   [--base URL] [--flagship ID] [--no-auto-ack]
+  python sp_ops.py status   [--base URL] [--flagship ID] [--auto-ack]
   python sp_ops.py zones    [--base URL]
   python sp_ops.py decks    [--base URL]
   python sp_ops.py campaign [--base URL]
@@ -14,7 +14,7 @@ Usage:
   python sp_ops.py ack      [--base URL]
   python sp_ops.py debrief  [--base URL]
   python sp_ops.py exit-debrief [--base URL]
-  python sp_ops.py watch    [SECONDS] [--speed N] [--base URL]
+  python sp_ops.py watch    [SECONDS] [--speed N] [--base URL] [--auto-ack]
 """
 
 import argparse
@@ -94,10 +94,19 @@ def popup_open(pop):
                 or pop.get("messagePaused"))
 
 
-def restore_speed(base):
+def request_watch_speed(base, ms, compression):
+    """Request the initial clock setting once. Leave later changes to the player."""
+    if compression is None or ms.get("timeCompression") == compression:
+        return None
+    response = req(base, "POST", "/time", {"paused": False, "compression": compression})
+    return compression if response.get("ok") else None
+
+
+def restore_speed(base, expected=None):
     # Setting compression alone unpauses Sea Power. Never touch a choice or debrief.
     ms = req(base, "GET", "/mission").get("data") or {}
     if (ms.get("inMission") and not mission_finished(ms)
+            and (expected is None or ms.get("timeCompression") == expected)
             and ms.get("missionStatus") in (None, "", "InProgress", "Victory")
             and not ms.get("paused") and not ms.get("sceneTransitionInProgress")
             and not ms.get("messagePaused") and not ms.get("menuOpen")
@@ -136,7 +145,7 @@ def ack_non_choice_popups(base, ms=None, auto_ack=True):
     return acks or [{"type": "briefing"}]
 
 
-def watch_mission(base, auto_ack=True):
+def watch_mission(base, auto_ack=False):
     """Return a runnable mission or an explicit stop reason before issuing any orders."""
     ms = req(base, "GET", "/mission").get("data") or {}
     if ms.get("inMission") and not mission_finished(ms):
@@ -301,11 +310,7 @@ def pick_flagship(mine_units, explicit_id=None):
     ships = [u for u in mine_units if u.get("surface") and not u.get("destroyed") and not is_raft(u)]
     if not ships:
         return mine_units[0] if mine_units else None
-    # Prefer carrier / aviation-capable flagship, then first formation leader, then first ship
-    for s in ships:
-        d = s.get("className", "").lower()
-        if any(k in d for k in ("centaur", "invincible", "nimitz", "forrestal", "kitty", "kiev", "cv", "carrier")):
-            return s
+    # The reference point only affects distance and bearing in the report.
     return ships[0]
 
 
@@ -355,7 +360,7 @@ def status_fields(row, fields):
     return "".join(" " + fmt % row[key] for key, fmt in fields if row.get(key) is not None)
 
 
-def cmd_status(base, flagship_id=None, auto_ack=True, state_file=DEFAULT_STATE):
+def cmd_status(base, flagship_id=None, auto_ack=False, state_file=DEFAULT_STATE):
     if auto_ack:
         acks = ack_non_choice_popups(base)
         if acks:
@@ -514,15 +519,16 @@ def service_ship(base, command, ship, validate_only):
     return data
 
 
-def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
+def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE, auto_ack=False):
     snapped = snap_compression(speed) if speed is not None else None
+    applied_speed = None
     state = load_state(state_file)
     ev0 = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
     seen = {(e.get("time"), e.get("text")) for e in ev0}
     deadline = time.time() + seconds
     try:
         while time.time() < deadline:
-            ms, stop = watch_mission(base)
+            ms, stop = watch_mission(base, auto_ack=auto_ack)
             if stop:
                 print(stop, flush=True)
                 break
@@ -535,7 +541,7 @@ def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
                 print("[SHIP LOSS]", losses, flush=True)
                 break
             if snapped is not None:
-                req(base, "POST", "/time", {"paused": False, "compression": snapped})
+                applied_speed = request_watch_speed(base, ms, snapped)
                 snapped = None
             ev = (req(base, "GET", "/mission/events?limit=200").get("data") or {}).get("events") or []
             for e in ev:
@@ -545,12 +551,12 @@ def cmd_watch(base, seconds, speed, state_file=DEFAULT_STATE):
                     print("[%s] %s" % (e.get("time", "")[11:19], e.get("text")), flush=True)
             time.sleep(2.0)
     finally:
-        # Never leave high compression running unattended between turns.
-        restore_speed(base)
+        if applied_speed is not None:
+            restore_speed(base, expected=applied_speed)
 
 
 def main():
-    p = argparse.ArgumentParser(description="Zero-cheat Sea Power tactical status & deck CLI")
+    p = argparse.ArgumentParser(description="Skynet Commander campaign, status and deck tools")
     p.add_argument("cmd", nargs="?", default="status",
                    choices=["status", "zones", "decks", "campaign", *SHIP_SERVICE_PATHS, "ack", "watch", "debrief", "exit-debrief"])
     p.add_argument("seconds", nargs="?", type=int, help="Watch duration in seconds (for 'watch', default 45)")
@@ -559,7 +565,10 @@ def main():
     p.add_argument("--validate-only", action="store_true", help="Check repair or rearm eligibility without dispatching the ship")
     p.add_argument("--flagship", type=int, default=None, help="Explicit flagship unit ID for range/bearing reference")
     p.add_argument("--speed", type=int, default=None, help="Optional time compression for 'watch'")
-    p.add_argument("--no-auto-ack", action="store_true", help="Do not auto-ack popups during status")
+    ack = p.add_mutually_exclusive_group()
+    ack.add_argument("--auto-ack", action="store_true", help="Dismiss informational notices during status or watch")
+    ack.add_argument("--no-auto-ack", dest="auto_ack", action="store_false", help=argparse.SUPPRESS)
+    p.set_defaults(auto_ack=False)
     p.add_argument("--state-file", default=DEFAULT_STATE, help="Shared watcher ship roster for status/watch")
     args = p.parse_args()
     if args.cmd in SHIP_SERVICE_PATHS:
@@ -569,7 +578,7 @@ def main():
         p.error("--ship and --validate-only are for campaign-repair and campaign-rearm")
 
     if args.cmd == "status":
-        cmd_status(args.base, flagship_id=args.flagship, auto_ack=not args.no_auto_ack, state_file=args.state_file)
+        cmd_status(args.base, flagship_id=args.flagship, auto_ack=args.auto_ack, state_file=args.state_file)
     elif args.cmd == "decks":
         cmd_decks(args.base)
     elif args.cmd == "campaign":
@@ -597,7 +606,7 @@ def main():
         except RuntimeError as exc:
             p.exit(1, "%s\n" % exc)
     elif args.cmd == "watch":
-        cmd_watch(args.base, 45 if args.seconds is None else args.seconds, args.speed, args.state_file)
+        cmd_watch(args.base, 45 if args.seconds is None else args.seconds, args.speed, args.state_file, args.auto_ack)
 
 
 if __name__ == "__main__":

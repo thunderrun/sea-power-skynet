@@ -3,6 +3,7 @@ import json
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -107,6 +108,38 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse(self.client.exists())
         self.assertFalse(self.plugin.exists())
         self.assertFalse((self.home / "install.json").exists())
+
+    def test_skill_works_outside_the_checkout_and_matches_installed_tools(self):
+        self.run_bat()
+        skill = self.temp / "seapower-tactical-play"
+        shutil.copytree(self.home / "app/commander", skill)
+        docs = [skill / "SKILL.md", *sorted((skill / "references").glob("*.md"))]
+        names = set()
+        for file in docs:
+            text = file.read_text("utf-8")
+            for link in re.findall(r"\]\(([^)]+)\)", text):
+                if link.startswith("https://"):
+                    continue
+                target = (file.parent / link.split("#")[0]).resolve()
+                self.assertTrue(target.is_relative_to(skill) and target.is_file(), (file.name, link))
+            names.update(re.findall(r"`(sp_[a-z_]+)(?=\(|`)", text))
+        config = json.loads((self.home / "mcp.json").read_text("utf-8"))["mcpServers"]["seapower"]
+        requests = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05",
+             "capabilities": {}, "clientInfo": {"name": "skill-test", "version": "1"}}},
+            {"method": "notifications/initialized"},
+            {"id": 2, "method": "tools/list"},
+        ]
+        data = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
+        result = subprocess.run([config["command"], *config["args"]], input=data, cwd=skill, check=True,
+                                timeout=20, capture_output=True, encoding="utf-8")
+        replies = {r.get("id"): r for r in map(json.loads, result.stdout.splitlines())}
+        available = {tool["name"] for tool in replies[2]["result"]["tools"]}
+        self.assertTrue({"sp_commander_snapshot", "sp_commander_order", "sp_commander_feedback"} <= names)
+        self.assertFalse(names - available, names - available)
+        for helper in ("sp_ops.py", "sp_tactical_watch.py", "sp_compaction_watch.py"):
+            subprocess.run([sys.executable, "-B", skill / "scripts" / helper, "--help"], cwd=self.temp,
+                           capture_output=True, check=True, timeout=10)
 
     def test_migrate_v2_archives_whole_directory_and_preserves_customizations(self):
         # v2 already retired the DLL but still installed its client in StreamingAssets.

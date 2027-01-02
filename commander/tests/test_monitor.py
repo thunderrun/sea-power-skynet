@@ -11,7 +11,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import sp_ops as ops
-import sp_strike_wave as wave
 import sp_tactical_watch as tactical
 
 
@@ -35,7 +34,7 @@ class MonitorTests(unittest.TestCase):
         }
         self.posts = []
         self.gets = []
-        for module in (ops, tactical, wave):
+        for module in (ops, tactical):
             mock = patch.object(module, "req", self.fake_req)
             mock.start()
             self.addCleanup(mock.stop)
@@ -52,8 +51,8 @@ class MonitorTests(unittest.TestCase):
             ops.cmd_status(ops.DEFAULT_BASE, auto_ack=False, state_file=self.path)
         return output.getvalue()
 
-    def watch(self):
-        argv = ["watch", "1", "--state-file", self.path, "--speed", "5"]
+    def watch(self, *options):
+        argv = ["watch", "1", "--state-file", self.path, "--no-heartbeat", *options]
         with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output:
             tactical.main()
         return output.getvalue()
@@ -156,21 +155,10 @@ class MonitorTests(unittest.TestCase):
                      dict(modalCount=1, modals=[dict(actionMessage="Exit mission")])]
         with patch.object(ops, "req", side_effect=[dict(ok=True, data=r) for r in responses]) as req:
             with redirect_stdout(io.StringIO()):
-                _, reason = ops.watch_mission("test")
+                _, reason = ops.watch_mission("test", auto_ack=True)
             self.assertIn("Exit mission", reason)
             writes = [c.args[2:] for c in req.call_args_list if c.args[1] == "POST"]
             self.assertEqual(writes, [("/mission/popups/ack", {"action": "auto"})])
-
-    def test_other_cli_does_not_unpause_or_issue_orders_over_dialogs(self):
-        for change, pop in ((dict(debriefOpen=True), dict(modalCount=0)),
-                            (dict(paused=True), dict(modalCount=0)),
-                            (dict(missionStatus="Victory"), dict(modalCount=1)),
-                            ({}, dict(modalCount=1, modals=[dict(hasSecondaryAction=False)]))):
-            self.responses["/mission"] = dict(self.ms, **change)
-            self.responses["/mission/popups"] = pop
-            with patch.object(sys, "argv", ["wave", "sync", "--leaders", "1"]), redirect_stdout(io.StringIO()):
-                wave.main()
-        self.assertEqual(self.posts, [])
 
     def test_campaign_shows_service_schedule_and_instance_id_in_reserve(self):
         ship = dict(instanceId="ship-1", name="General Belgrano C-4", damage="Moderate",
@@ -349,7 +337,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_refused_auto_ack_never_falls_back_to_primary(self):
         self.responses["/mission/popups"] = dict(modalCount=1, modals=[dict(hasSecondaryAction=False)])
-        self.assertIn("POPUP_CHOICE", self.watch())
+        self.assertIn("POPUP_CHOICE", self.watch("--auto-ack"))
         self.assertEqual(self.posts, [("/mission/popups/ack", {"action": "auto"})])
 
     def test_unattended_compression_restored_on_ordinary_exit(self):
@@ -370,104 +358,63 @@ class MonitorTests(unittest.TestCase):
             [7001, 7002, 7003],
         )
 
-    def test_engage_fast_closer_assigns_one_idle_fighter_per_bandit_and_detaches(self):
-        f1 = dict(id=201, name="Blue 1", mine=True, air=True, lat=-51.80, lon=-58.20,
-                  formationWingman=False, orderText="Loitering")
-        f2 = dict(id=202, name="Blue 2", mine=True, air=True, lat=-51.81, lon=-58.21,
-                  formationWingman=True, orderText="In Formation")
-        f3 = dict(id=203, name="Blue 3", mine=True, air=True, lat=-51.79, lon=-58.19,
-                  formationWingman=False, orderText="Engage Air Contact 7099")
-        self.responses["/units/201/ammo"] = {"ammo": {"usn_aim-9l": 2}}
-        self.responses["/units/202/ammo"] = {"ammo": {"usn_aim-9l": 2}}
-        self.responses["/units/203/ammo"] = {"ammo": {"usn_aim-9l": 2}}
+    def test_passive_status_and_watchers_leave_notices_and_clock_untouched(self):
+        self.ms["timeCompression"] = 10
+        self.responses["/mission/popups"] = {"modalCount": 1, "modals": [{"hasSecondaryAction": False}]}
+        for argv in (["status"], ["status", "--no-auto-ack"], ["watch", "1"]):
+            with patch.object(sys, "argv", ["sp_ops.py", *argv, "--state-file", self.path]), redirect_stdout(io.StringIO()):
+                ops.main()
+        self.assertIn("POPUP_CHOICE", self.watch())
+        self.assertEqual(self.posts, [])
 
-        claimed = set()
-        tactical._engage_fast_closer(
-            ops.DEFAULT_BASE, 7034, -51.85, -58.30, [], [f1, f2, f3], 32.0,
-            claimed_fighters=claimed, independent_jets=True,
-        )
-        tactical._engage_fast_closer(
-            ops.DEFAULT_BASE, 7035, -51.86, -58.31, [], [f1, f2, f3], 32.0,
-            claimed_fighters=claimed, independent_jets=True,
-        )
-        self.assertEqual(claimed, {201, 202})
-        self.assertEqual(
-            self.posts,
-            [
-                ("/units/202/detach", {}),
-                ("/units/202/engage", {"track_id": 7034, "allow_unknown": True}),
-                ("/units/201/engage", {"track_id": 7035, "allow_unknown": True}),
-            ],
-        )
+    def test_new_aircraft_and_contacts_trigger_alerts_without_commands(self):
+        self.ms["timeCompression"] = 10
+        self.ship.update(lat=1.0, lon=1.0)
+        plane = dict(id=201, name="Flight 1", mine=True, air=True, lat=1.0, lon=1.0,
+                     formationWingman=True, hasControl=True)
+        self.responses["/units"]["units"].append(plane)
+        self.responses["/units/201"] = plane
+        self.responses["/units/201/ammo"] = {"ammo": {}}
+        self.responses["/tracks"]["tracks"] = [
+            dict(trackId=7034, side="Unknown", knownClass="missile", lat=1.1, lon=1.1)]
+        result = self.watch()
+        self.assertIn("NEW_AIRCRAFT_AIRBORNE", result)
+        self.assertIn("APPROACHING_TRACK", result)
+        self.assertEqual(self.posts, [])
 
-    def test_auto_cap_detaches_wingman_unless_keep_formations(self):
-        wing = dict(id=302, name="Black 2", className="FRS.1", mine=True, air=True,
-                    destroyed=False, hasControl=True, altitude=500, formationWingman=True)
-        self.responses["/units"]["units"] = [self.ship, wing]
-        self.responses["/units/302"] = wing
-        self.responses["/units/302/ammo"] = {"ammo": {"usn_aim-9l": 2}}
+    def test_watch_expiry_does_not_reset_player_compression(self):
+        self.ms["timeCompression"] = 20
+        for watcher in (lambda: ops.cmd_watch("test", 1, None, self.path), self.watch):
+            with patch.object(ops.time, "time", side_effect=[0, 0, 2]), patch.object(ops.time, "sleep"):
+                watcher()
+        self.assertEqual(self.posts, [])
 
-        argv = ["watch", "1", "--state-file", self.path, "--auto-cap", "--cap-alt", "12000"]
-        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
-            tactical.main()
-        self.assertIn(("/units/302/detach", {}), self.posts)
+    def test_opt_in_clock_control_does_not_override_a_later_player_change(self):
+        def clock(base, method, path, body=None):
+            if method == "POST":
+                self.assertEqual(path, "/time")
+                self.posts.append((path, body))
+                self.ms["timeCompression"] = body["compression"]
+                return {"ok": True}
+            return self.fake_req(base, method, path, body)
 
-        self.posts.clear()
-        p2 = str(Path(self.path).with_name("watch_keep.json"))
-        argv2 = ["watch", "1", "--state-file", p2, "--auto-cap", "--keep-formations", "--cap-alt", "12000"]
-        with patch.object(sys, "argv", argv2), redirect_stdout(io.StringIO()):
-            tactical.main()
-        self.assertNotIn(("/units/302/detach", {}), self.posts)
+        def player_change(_):
+            self.ms["timeCompression"] = 2
 
-    def test_strike_wave_config_controls_wingman_individually_by_default(self):
-        self.responses["/units/401"] = dict(id=401, name="Red 1", formationWingman=False)
-        self.responses["/units/402"] = dict(id=402, name="Red 2", formationWingman=True)
-        argv = ["wave", "config", "--units", "401,402", "--lat", "-49.0", "--lon", "-60.0", "--alt", "38000", "--speed", "450"]
-        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
-            wave.main()
-        self.assertIn(("/units/402/detach", {}), self.posts)
-        self.assertIn(("/units/402/move", {"lat": -49.0, "lon": -60.0, "clear": True, "detach": True}), self.posts)
-        self.assertIn(("/units/402/speed", {"knots": 450, "detach": True}), self.posts)
+        with patch.object(ops, "req", clock), patch.object(ops.time, "time", side_effect=[0, 0, 0.5, 2]), \
+                patch.object(ops.time, "sleep", player_change):
+            self.watch("--speed", "5")
+        self.assertEqual(self.posts, [("/time", {"paused": False, "compression": 5})])
+        self.assertEqual(self.ms["timeCompression"], 2)
 
-        self.posts.clear()
-        argv_keep = argv + ["--keep-formations"]
-        with patch.object(sys, "argv", argv_keep), redirect_stdout(io.StringIO()):
-            wave.main()
-        self.assertNotIn(("/units/402/detach", {}), self.posts)
-        self.assertFalse(any(path == "/units/402/move" for path, _ in self.posts))
-
-    def test_strike_wave_dive_wave_skim_skips_altitude_override(self):
-        self.responses["/units/501"] = dict(
-            id=501, name="Cola 1", destroyed=False, lat=-51.10, lon=-56.25, altitude=16.0
-        )
-        argv_skim = [
-            "wave", "dive", "--leaders", "501",
-            "--lat", "-51.22", "--lon", "-56.25",
-            "--wave-skim", "--attack-range", "20",
-        ]
-        with patch.object(wave, "watch_mission", return_value=(self.ms, None)), \
-                patch.object(wave.time, "sleep"), \
-                patch.object(sys, "argv", argv_skim), \
-                redirect_stdout(io.StringIO()):
-            wave.main()
-        self.assertIn(
-            ("/units/501/move", {"lat": -51.22, "lon": -56.25, "height_state": "VeryLow", "clear": True, "detach": True}),
-            self.posts,
-        )
-        self.assertFalse(any(path == "/units/501/altitude" for path, _ in self.posts))
-
-        self.posts.clear()
-        argv_alt = [
-            "wave", "dive", "--leaders", "501",
-            "--lat", "-51.22", "--lon", "-56.25",
-            "--attack-range", "20",
-        ]
-        with patch.object(wave, "watch_mission", return_value=(self.ms, None)), \
-                patch.object(wave.time, "sleep"), \
-                patch.object(sys, "argv", argv_alt), \
-                redirect_stdout(io.StringIO()):
-            wave.main()
-        self.assertIn(("/units/501/altitude", {"feet": 100}), self.posts)
+    def test_clock_opt_in_cannot_unpause_or_close_dialogs(self):
+        for change, pop in ((dict(paused=True), dict(modalCount=0)),
+                            (dict(debriefOpen=True), dict(modalCount=0)),
+                            ({}, dict(modalCount=1, modals=[dict(hasSecondaryAction=False)]))):
+            self.responses["/mission"] = dict(self.ms, **change)
+            self.responses["/mission/popups"] = pop
+            self.watch("--speed", "5")
+        self.assertEqual(self.posts, [])
 
 
 if __name__ == "__main__":

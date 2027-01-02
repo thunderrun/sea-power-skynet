@@ -11,7 +11,7 @@ Skynet 2 以 [Sea Power Commander](arena/) 为基础。游戏面板、Codex 等�
 | 组件 | 用途 |
 | --- | --- |
 | [MCP 接口](arena/SKYNET_MCP.md) | 读取己方态势，通过 Commander 的 `SurfaceCommandBroker` 下令并核对游戏回执。 |
-| [Commander 指挥技能](commander/) | 给 AI 使用的 `seapower-tactical-play` 技能、参考资料和 Python 辅助脚本。 |
+| [外部智能体技能](commander/) | 使用 `seapower-tactical-play` 读取 Commander 态势、核实命令、管理战役和监控任务。 |
 | [Headless 无窗口运行器](headless/) | 使用独立的游戏配置，支持重复运行、记录模拟时间和生成战役报告。 |
 | [Skynet Commander](arena/) | 在游戏中设置双方 AI，分配舰艇与编队，查看战术地图、电影镜头和回放。 |
 | [AI 对战](headless/DUELS.md) | 支持自由调速观战和固定 1 倍速基准测试。双方各自接收本方情报，赛后可查指令回执和战报。 |
@@ -63,6 +63,8 @@ Python 客户端默认位于 `%LOCALAPPDATA%\SeaPowerSkynet\mcp`，所有请求�
 **Codex 用户**　如果能在命令行运行 `codex.exe`，双击 **`Connect-Codex.bat`**，然后重启 Codex。这一步会注册名为 `seapower` 的 MCP 服务，并将技能复制到 `$CODEX_HOME\skills\seapower-tactical-play`，默认位于 `%USERPROFILE%\.codex\skills`。已有技能会原样保留，遇到配置不同的同名服务时会停止并提示检查。
 
 **其他客户端**　打开 `%LOCALAPPDATA%\SeaPowerSkynet`，把 `mcp.json` 中的 `seapower` 条目合并到客户端的 MCP 配置中。目录中也提供了 `codex.toml` 配置片段。若客户端支持技能，可将 `app\commander` 复制到其技能目录，命名为 `seapower-tactical-play`。另请参阅 [MCP 示例与权限说明](arena/SKYNET_MCP.md)。
+
+**监控任务**　[状态查询和监控脚本](commander/references/commander.md#monitoring)默认只读取游戏状态。如需调整时间倍率或自动关闭提示，请显式启用相应选项。游戏内指挥官和 AI 对战各自使用独立的提示词。
 
 接入后新建一个对话，先试试这句话。
 
